@@ -115,14 +115,26 @@ inline juce::File exportInstrument(const Project& p,const juce::File& target) {
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.count({0,0})==1,"Generated SoundFont missing program 0");}
     installNew(temp.getFile(),target);return target;
 }
-inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target){
-    require(!library.empty(),"Save at least one program in F6 before exporting");require(!target.exists(),"Destination exists; choose a new name");
+inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target,bool replaceConfirmedSF2=false){
+    require(!library.empty(),"Save at least one program in F6 before exporting");
+    require(!target.exists()||(work.format==Format::sf2&&replaceConfirmedSF2&&target.existsAsFile()),"Destination exists; choose a new name");
     if(work.format==Format::sfz){require(target.hasFileExtension("sfz"),"Invalid SFZ destination");return fileOf(exportSFZLibrary(work,library,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension()))));}
     require(target.hasFileExtension("sf2"),"Invalid SF2 destination");juce::TemporaryFile temp(target);juce::AudioFormatManager formats;formats.registerBasicFormats();
     {std::fstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open export file");Project label;label.format=work.format;label.name=ss(target.getFileNameWithoutExtension());if(label.name.empty()||label.name.size()>256)label.name="LSFX library";writeSF2Library(label,library,out,[&](const Sample& sample){return decode(formats,sample);});}
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.size()==library.size(),"Export lost programs");for(const auto& item:library)require(verified.presets.count(item.first)==1,"Export lost a program address");}
-    installNew(temp.getFile(),target);return target;
+    // The native save dialog already confirmed the exact SF2 path. Only
+    // replace after the complete temporary SoundFont has been validated.
+    if(replaceConfirmedSF2)require(temp.overwriteTargetFileWithTemporary(),"Cannot replace SoundFont destination");
+    else installNew(temp.getFile(),target);
+    return target;
 }
 struct EditorPosition {int page=0,sample=0,zone=0,parameter=0,mode=0,start=60,step=0,focus=10,modSource=129,modRow=0,modColumn=0,bank=0,program=0;};
 struct Draft {Project project;Library programs;juce::File savedFile;bool dirty=false;EditorPosition position;std::vector<Project> undo,redo;std::optional<Zone> clipboard;};
+// Reset editor memory only. Retain the selected source format, but detach
+// from the previous archive so the next quick save asks for a filename.
+inline void startNewProject(Draft& draft) {
+    const auto format=draft.project.format;
+    draft=Draft{};
+    draft.project.format=format;
+}
 }

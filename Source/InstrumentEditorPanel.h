@@ -60,7 +60,7 @@ private:
     int rawSample=-1;juce::String previousPreviewStatus;
     void refreshPreview(){rawSample=-1;previewAction(p(),-1);}
     void auditionSample(){if(p().samples.empty())return;if(rawSample==sampleIndex){refreshPreview();notify("Mapped MIDI preview");}else{rawSample=sampleIndex;previewAction(p(),rawSample);notify("Audition sample "+lsfx::instrument::js(p().samples[size_t(sampleIndex)].name));}}
-    void timerCallback() override {auto status=statusAction();if(status==previousPreviewStatus)return;previousPreviewStatus=status;if(status=="Preview: sample ended"&&rawSample>=0){refreshPreview();return;}if(status.startsWith("Preview error")){if(!busy&&!chooser)notify(status);} }
+    void timerCallback() override {tryExportReturn();auto status=statusAction();if(status==previousPreviewStatus)return;previousPreviewStatus=status;if(status=="Preview: sample ended"&&rawSample>=0){refreshPreview();return;}if(status.startsWith("Preview error")){if(!busy&&!chooser)notify(status);} }
     Button loadedPicker,format,newProject,openProject,sampleCell,zonePicker,modCell,sourceCell,importButton,mappingMode,chromaticStart,removeSample,addZoneButton,zoneCell,duplicateZone,deleteZone,saveButton,saveAsButton,exportButton,newInstrument,confirmButton,cancelButton,closeButton;
     Keyed<juce::ComboBox> projectBank,projectProgram;std::function<void()> confirmAction;juce::Component* confirmOrigin=nullptr;int bankIndex=0,programIndex=0;
     Keyed<juce::TextEditor> name;
@@ -74,6 +74,7 @@ private:
     void rememberPosition(){if(confirmAction&&confirmOrigin)lastFocus=confirmOrigin->getExplicitFocusOrder();draft.position={page,sampleIndex,zoneIndex,column,modeIndex,startNote,stepIndex,lastFocus,modSource,modRow,modColumn,bankIndex,programIndex};}
     juce::Component* rememberedControl(){for(int i=0;i<getNumChildComponents();++i){auto* c=getChildComponent(i);if(c->isVisible()&&c->getWantsKeyboardFocus()&&c->getExplicitFocusOrder()==lastFocus)return c;}return &primary();}
     std::unique_ptr<juce::FileChooser> chooser;std::thread worker;
+    bool exportReturnPending=false;juce::uint32 exportReturnedAt=0;juce::String exportReturnMessage;
     static constexpr int steps[]={1,5,10,20,50,100,500,1000,10000};
     template<class C> void setup(Keyed<C>& c,const juce::String& text,int order){c.setName(text);c.setTitle(text);c.setExplicitFocusOrder(order);c.setWantsKeyboardFocus(true);c.keyHandler=[this](const juce::KeyPress& k,juce::Component* origin){return handle(k,origin);};addAndMakeVisible(c);}
     void setup(Button& b,const juce::String& text,int order,std::function<void()> action){setup<juce::TextButton>(b,text,order);b.setButtonText(text);b.onClick=[this,action=std::move(action)]{if(!busy&&!chooser)action();};}
@@ -83,6 +84,34 @@ private:
     juce::Component& primary(){if(page==0)return sourcePicking?loadedPicker:format;if(page==1)return picking?zonePicker:sampleCell;if(page==2)return zoneCell;if(page==3)return modCell;if(page==4)return sourceCell;return projectBank;}
     void notify(const juce::String& text){message.setText(text,juce::dontSendNotification);message.setTitle(text);if(auto* c=juce::Component::getCurrentlyFocusedComponent();c&&isParentOf(c))say(*c,text);}
     void focusAfterDialog(){focus(*rememberedControl());juce::Component::SafePointer<InstrumentEditorPanel> safe(this);juce::Timer::callAfterDelay(150,[safe]{if(auto* p=safe.getComponent();p&&p->isShowing()&&p->getPeer()&&p->getPeer()->isFocused()&&!p->chooser){auto* c=juce::Component::getCurrentlyFocusedComponent();if(!c||!p->isParentOf(c))p->focus(*p->rememberedControl());}});}
+    void tryExportReturn(){
+        if(!exportReturnPending)return;
+        if(page!=5||juce::Time::getMillisecondCounter()-exportReturnedAt>5000u){exportReturnPending=false;return;}
+        auto* peer=getPeer();if(chooser||!isShowing()||!peer)return;
+#if JUCE_WINDOWS
+        if(!peer->isFocused()){
+            const auto hwnd=reinterpret_cast<HWND>(peer->getNativeHandle());
+            const auto foreground=GetForegroundWindow();const auto nativeFocus=GetFocus();
+            if(hwnd&&foreground&&GetAncestor(hwnd,GA_ROOT)==GetAncestor(foreground,GA_ROOT)
+                &&(!nativeFocus||nativeFocus==hwnd||IsChild(nativeFocus,hwnd)))peer->grabFocus();
+        }
+#endif
+        if(!peer->isFocused())return;
+        focus(exportButton);
+        if(!exportButton.hasKeyboardFocus(true))return;
+        exportReturnPending=false;
+        juce::AccessibilityHandler::clearCurrentlyFocusedHandler();
+        if(auto* h=exportButton.getAccessibilityHandler())h->grabFocus();
+        if(exportReturnMessage.isNotEmpty())say(exportButton,exportReturnMessage);
+    }
+    void returnFromExport(const juce::String& text={}){
+        lastFocus=exportButton.getExplicitFocusOrder();exportReturnMessage=text;
+        if(text.isNotEmpty()){message.setText(text,juce::dontSendNotification);message.setTitle(text);}
+        exportReturnedAt=juce::Time::getMillisecondCounter();exportReturnPending=true;
+        // The native dialog can release its HWND after its completion callback.
+        juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
+        juce::Timer::callAfterDelay(150,[safe]{if(auto* e=safe.getComponent())e->tryExportReturn();});
+    }
     void showPage(int n,bool grab=true){if(busy&&grab)return;if(n!=1&&rawSample>=0)refreshPreview();if(n==4&&page==2&&!sfzMode()){auto params=parameters();if(column>=0&&column<int(params.size())&&(params[size_t(column)]->member==&Zone::lowVel||params[size_t(column)]->member==&Zone::highVel))modSource=2;}else if(n==4&&page==3){auto rows=filteredMods();if(!rows.empty())modSource=p().zones[size_t(zoneIndex)].mods[size_t(rows[size_t(std::clamp(modRow,0,int(rows.size())-1))])].source&255;}picking=false;sourcePicking=false;loadedPicker.setVisible(false);page=juce::jlimit(0,5,n);
         std::array<juce::Component*,5> a{&format,&name,&newProject,&openProject,&newInstrument};std::array<juce::Component*,6> b{&sampleCell,&importButton,&mappingMode,&chromaticStart,&removeSample,&addZoneButton};std::array<juce::Component*,3> c{&zoneCell,&duplicateZone,&deleteZone};std::array<juce::Component*,5> d{&projectBank,&projectProgram,&saveButton,&saveAsButton,&exportButton};for(auto* p:a)p->setVisible(page==0);for(auto* p:b)p->setVisible(page==1);for(auto* p:c)p->setVisible(page==2);for(auto* p:d)p->setVisible(page==5);zonePicker.setVisible(false);modCell.setVisible(page==3||page==4);sourceCell.setVisible(page==4);updateAll();resized();if(grab){focus(primary());say(primary(),page==0?format.getButtonText():page==1?sampleText():page==2?zoneContext()+", "+zoneText():page==3?modText():page==4?sourceCell.getButtonText():projectBank.getText());}}
     Project& p(){return draft.project;}const Project& p() const{return draft.project;}
@@ -127,7 +156,21 @@ private:
     void toggleFormat(){if(!draft.programs.empty()){notify("Project format cannot change while it contains saved programs");return;}snapshot();p().format=p().format==Format::sf2?Format::sfz:Format::sf2;for(auto& z:p().zones){z.nativeGenerators.clear();if(p().format==Format::sf2){if(z.loopMode==3)z.loopMode=0;z.level=-4*lsfx::instrument::sf2FileAttenuation(z.level);}}changed();say(format,format.getButtonText());}
     void changeMode(int d){const int n=juce::jlimit(0,3,modeIndex+d);if(n==modeIndex)return;modeIndex=n;updateAll();say(mappingMode,mappingMode.getButtonText());}
     void changeStart(int d){const int n=juce::jlimit(0,127,startNote+d);if(n==startNote)return;startNote=n;updateAll();say(chromaticStart,chromaticStart.getButtonText());}
-    void newDraft(){if(draft.dirty&&(!p().samples.empty()||!draft.programs.empty()||draft.savedFile!=juce::File{})){notify("Save the current project before creating a new one");return;}auto fmt=p().format;draft=Draft{};p().format=fmt;undo.clear();redo.clear();clipboard.reset();sampleIndex=zoneIndex=column=bankIndex=programIndex=0;name.setText(lsfx::instrument::js(p().name),false);updateAll();refreshPreview();notify("New empty instrument project");}
+    void newDraft(){
+        // A saved or unsaved project can always be abandoned explicitly.
+        askConfirm("Start a new empty project? Current editor contents will be cleared. Saved files remain unchanged",[this]{
+            lsfx::instrument::startNewProject(draft);
+            const auto& pos=draft.position;
+            sampleIndex=pos.sample;zoneIndex=pos.zone;column=pos.parameter;
+            modeIndex=pos.mode;startNote=pos.start;stepIndex=pos.step;
+            modSource=pos.modSource;modRow=pos.modRow;modColumn=pos.modColumn;
+            bankIndex=pos.bank;programIndex=pos.program;lastFocus=pos.focus;
+            pickerZones.clear();pickerIndex=0;sourceChoices.clear();sourceChoiceIndex=0;
+            name.setText(lsfx::instrument::js(p().name),false);
+            refreshPreview();showPage(pos.page,false);updateProgramList();
+            focus(format);notify("New empty instrument project. "+format.getButtonText());
+        });
+    }
     void closeEditor(){if(busy||chooser)return;rememberPosition();auto callback=closeAction;if(callback)callback();}
     void deleteSample(){if(p().samples.empty())return;auto copy=p();if(!copy.removeSample(size_t(sampleIndex))){notify("Sample is used by a mapping zone. Delete its zones first");return;}snapshot();p()=std::move(copy);changed();notify(sampleText());}
     void addZone(){if(p().samples.empty())return;if(p().zones.size()>=lsfx::instrument::maxZones){notify("Zone limit reached");return;}snapshot();p().addZones({sampleIndex},Mapping::layer);zoneIndex=int(p().zones.size())-1;column=0;changed();showPage(2);}
@@ -180,6 +223,7 @@ private:
         if(member==&Zone::sample){z.startFrame=z.loopStart=z.offsetRandom=0;z.endFrame=z.loopEnd=-1;}lsfx::instrument::clampFrames(z,p().samples[size_t(z.sample)]);snapshot();p().zones[size_t(zoneIndex)]=z;changed();say(zoneCell,zoneText());}
     bool handle(const juce::KeyPress& k,juce::Component* origin){if(chooser)return false;const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
         if(busy)return true;
+        exportReturnPending=false;
         if(confirmAction){if(!alt&&!ctrl&&key==juce::KeyPress::escapeKey){finishConfirm(false);return true;}if(!alt&&!ctrl&&key==juce::KeyPress::tabKey){focus(origin==&cancelButton?static_cast<juce::Component&>(confirmButton):static_cast<juce::Component&>(cancelButton));return true;}if(!alt&&!ctrl&&(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey)){finishConfirm(origin==&confirmButton);return true;}return true;}
         if(sourcePicking){if(alt||ctrl)return true;if(key==juce::KeyPress::escapeKey){showPage(0);return true;}if(key==juce::KeyPress::tabKey){if(shift)showPage(0);else skipLoadedSource();return true;}if(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey){acceptLoadedSource();return true;}navigateLoadedSource(key);return true;}
         if(!alt&&!ctrl){if(key==juce::KeyPress::F1Key){showPage(0);return true;}if(key==juce::KeyPress::F2Key){showPage(1);return true;}if(key==juce::KeyPress::F3Key){showPage(2);return true;}if(key==juce::KeyPress::F4Key){showPage(3);return true;}if(key==juce::KeyPress::F5Key){showPage(4);return true;}if(key==juce::KeyPress::F6Key){showPage(5);return true;}if(key==juce::KeyPress::escapeKey){if(picking)showPage(1);else closeEditor();return true;}}
@@ -208,10 +252,10 @@ private:
     }
     juce::File directory(){auto d=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("LSFX").getChildFile("Instruments");d.createDirectory();return d;}
     juce::String filename(){auto n=juce::File::createLegalFileName(lsfx::instrument::js(p().name)).trim();return n.isEmpty()||n=="."||n==".."?juce::String("New Instrument"):n;}
-    void runJob(std::function<JobResult()> task,std::function<void(JobResult&&)> finish,const juce::String& text){if(busy)return;if(worker.joinable())worker.join();busy=true;notify(text);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
-        try{worker=std::thread([safe,task=std::move(task),finish=std::move(finish)]() mutable {JobResult r;bool ok=false;try{r=task();ok=true;}catch(const std::exception& e){r.message=juce::String("Instrument editor: ")+juce::String::fromUTF8(e.what());}catch(...){r.message="Instrument editor operation failed";}
-            juce::MessageManager::callAsync([safe,ok,r=std::move(r),finish=std::move(finish)]() mutable {if(auto* panel=safe.getComponent()){if(panel->worker.joinable())panel->worker.join();panel->busy=false;if(ok)finish(std::move(r));else panel->notify(r.message);panel->updateAll();panel->focusAfterDialog();}});
-        });}catch(...){busy=false;notify("Cannot start instrument editor worker");}
+    void runJob(std::function<JobResult()> task,std::function<void(JobResult&&)> finish,const juce::String& text,bool exportReturn=false){if(busy)return;if(worker.joinable())worker.join();busy=true;if(exportReturn)returnFromExport(text);else notify(text);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
+        try{worker=std::thread([safe,task=std::move(task),finish=std::move(finish),exportReturn]() mutable {JobResult r;bool ok=false;try{r=task();ok=true;}catch(const std::exception& e){r.message=juce::String("Instrument editor: ")+juce::String::fromUTF8(e.what());}catch(...){r.message="Instrument editor operation failed";}
+            juce::MessageManager::callAsync([safe,ok,r=std::move(r),finish=std::move(finish),exportReturn]() mutable {if(auto* panel=safe.getComponent()){if(panel->worker.joinable())panel->worker.join();panel->busy=false;if(exportReturn){panel->updateAll();panel->returnFromExport(r.message);}else{if(ok)finish(std::move(r));else panel->notify(r.message);panel->updateAll();panel->focusAfterDialog();}}});
+        });}catch(...){busy=false;if(exportReturn)returnFromExport("Cannot start instrument editor worker");else notify("Cannot start instrument editor worker");}
     }
     juce::String loadedChoiceText() const {
         if(sourceChoices.empty())return "No loaded programs";
@@ -241,7 +285,28 @@ private:
     void browseOpen(){if(busy||chooser)return;if(draft.dirty&&(!p().samples.empty()||!draft.programs.empty()||draft.savedFile!=juce::File{})){notify("Save current project before opening another");return;}chooser=std::make_unique<juce::FileChooser>("Open instrument project",recalledDirectory("editorOpenDirectory",directory()),"*.lsfx-instrument",true,false,this);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){if(auto* e=safe.getComponent()){auto f=fc.getResult();e->chooser.reset();if(f==juce::File{}){e->focusAfterDialog();return;}rememberDirectory("editorOpenDirectory",f);e->runJob([f]{JobResult r;auto bundle=lsfx::instrument::openLibraryProject(f);r.project=std::move(bundle.draft);r.programs=std::move(bundle.programs);r.file=f;r.message="Instrument project opened";return r;},[e](JobResult&& r){e->p()=std::move(*r.project);e->draft.programs=std::move(*r.programs);e->bankIndex=e->programIndex=0;e->draft.savedFile=r.file;e->draft.dirty=false;e->undo.clear();e->redo.clear();e->clipboard.reset();e->sampleIndex=e->zoneIndex=e->column=0;e->syncSample();e->name.setText(lsfx::instrument::js(e->p().name),false);e->updateAll();e->refreshPreview();e->notify(r.message+", "+juce::String(int(e->draft.programs.size()))+" saved programs");},"Opening instrument project");}});}
     void save(bool as){if(busy||chooser)return;if(!as&&draft.savedFile!=juce::File{}){saveTo(draft.savedFile,true);return;}chooser=std::make_unique<juce::FileChooser>("Save instrument project",recalledDirectory("editorSaveDirectory",directory()).getChildFile(filename()+".lsfx-instrument"),"*.lsfx-instrument",true,false,this);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){if(auto* e=safe.getComponent()){auto f=fc.getResult();e->chooser.reset();if(f==juce::File{}){e->focusAfterDialog();return;}rememberDirectory("editorSaveDirectory",f);e->saveTo(f.withFileExtension("lsfx-instrument"),false);}});}
     void saveTo(const juce::File& file,bool replace){auto copy=p();auto programs=draft.programs;runJob([copy=std::move(copy),programs=std::move(programs),file,replace]{lsfx::instrument::saveProject(copy,file,replace,programs);JobResult r;r.file=file;r.message="Instrument project saved";return r;},[this](JobResult&& r){draft.savedFile=r.file;draft.dirty=false;notify(r.message);},"Compressing instrument project");}
-    void exportFile(){if(busy||chooser)return;if(draft.programs.empty()){notify("Save at least one program in F6 first");return;}auto ext=p().format==Format::sf2?".sf2":".sfz";chooser=std::make_unique<juce::FileChooser>("Export saved library",recalledDirectory(p().format==Format::sf2?"editorExportSF2Directory":"editorExportSFZDirectory",directory()).getChildFile(filename()+ext),juce::String("*")+ext,true,false,this);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){if(auto* e=safe.getComponent()){auto f=fc.getResult();e->chooser.reset();if(f==juce::File{}){e->focusAfterDialog();return;}auto copy=e->p();auto programs=e->draft.programs;rememberDirectory(copy.format==Format::sf2?"editorExportSF2Directory":"editorExportSFZDirectory",f);f=f.withFileExtension(copy.format==Format::sf2?"sf2":"sfz");e->runJob([copy=std::move(copy),programs=std::move(programs),f]{JobResult r;r.file=lsfx::instrument::exportLibrary(copy,programs,f);r.message="Exported "+juce::String(int(programs.size()))+" programs: "+r.file.getFileName();return r;},[e](JobResult&& r){e->notify(r.message);},"Exporting saved programs");}});}
+    void exportFile(){
+        if(busy||chooser)return;if(draft.programs.empty()){notify("Save at least one program in F6 first");return;}
+        const bool sf2=p().format==Format::sf2;const auto ext=sf2?".sf2":".sfz";
+        exportReturnPending=false;
+        chooser=std::make_unique<juce::FileChooser>("Export saved library",recalledDirectory(sf2?"editorExportSF2Directory":"editorExportSFZDirectory",directory()).getChildFile(filename()+ext),juce::String("*")+ext,true,false,this);
+        juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
+        const int flags=juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|(sf2?juce::FileBrowserComponent::warnAboutOverwriting:0);
+        chooser->launchAsync(flags,[safe,sf2](const juce::FileChooser& fc){
+            const auto file=fc.getResult();
+            juce::MessageManager::callAsync([safe,sf2,file]{if(auto* e=safe.getComponent()){
+                e->chooser.reset();
+                if(file==juce::File{}){e->returnFromExport();return;}
+                // Do not change the path after Windows has checked it for overwrite.
+                if(sf2&&!file.hasFileExtension("sf2")){e->returnFromExport("Please choose a filename ending in .sf2. Nothing was exported.");return;}
+                const auto f=sf2?file:file.withFileExtension("sfz");
+                const bool replaceConfirmedSF2=sf2&&f.existsAsFile();
+                auto copy=e->p();auto programs=e->draft.programs;
+                rememberDirectory(sf2?"editorExportSF2Directory":"editorExportSFZDirectory",f);
+                e->runJob([copy=std::move(copy),programs=std::move(programs),f,replaceConfirmedSF2]{JobResult r;r.file=lsfx::instrument::exportLibrary(copy,programs,f,replaceConfirmedSF2);r.message="Exported "+juce::String(int(programs.size()))+" programs: "+r.file.getFileName();return r;},[](JobResult&&){},"Exporting saved programs",true);
+            }});
+        });
+    }
     static juce::String number3(int n){return juce::String(n).paddedLeft('0',3);}
     lsfx::instrument::Address address()const{return {bankIndex,programIndex};}
     juce::String programText(int i)const{auto it=draft.programs.find({bankIndex,i});return "Program "+number3(i)+", "+(it==draft.programs.end()?juce::String("Empty"):lsfx::instrument::js(it->second.name));}

@@ -1,8 +1,16 @@
-# LSFX 0.99.3 TEST41
+# LSFX 0.99.3 TEST43
 
 28 November 2026 · Windows x64 VST3 · Lo-lo
 
 LSFX is an accessible multitimbral SF2/SFZ instrument for REAPER. Its defining feature is a fully editable MIDI bank/program map combining complete SoundFont banks, individual SF2 presets and SFZ instruments from multiple sources. Save the entire hybrid map as an LSFX preset or export it as a standalone SoundFont. Sixteen independent MIDI channels, 64 stereo audio outputs (Main 1/2 and 63 auxiliary pairs 3/4–127/128), 16 stereo parallel compressors, channel gains, SFZ program-specific gain, shared Main effects and keyboard/screen-reader navigation make it a flexible mixing instrument.
+
+## TEST43 — Start a new empty instrument project
+
+F1 New project is always available when the editor is idle, regardless of whether the current project has been saved or changed. Cancel is initially focused; Tab and Enter on Confirm clear the working instrument, all F6 slots, undo/redo and clipboard, reset editor navigation to F1 Format and detach the old project filename. The selected SF2/SFZ format is retained. Ctrl+S now asks for a new filename; no saved files or main playback map entries are removed. Escape cancels the confirmation without discarding changes. New instrument still clears only the working instrument.
+
+## TEST42 — Native F6 SoundFont overwrite and focus return
+
+Export library in F6 uses the native save dialog’s overwrite confirmation for SF2 files. Choosing No stays in the dialog; cancelling returns to Export library. Choosing Yes exports to a temporary file, validates all saved program addresses, then replaces the selected SF2. The exact confirmed filename is used; an incorrect extension is rejected instead of silently changing the destination. Success or failure returns keyboard and accessibility focus to Export library, keeping the bank and program selections. SFZ folder exports still require a new destination.
 
 ## TEST41 — Preserve imported instrument levels
 
@@ -18,9 +26,9 @@ The importer copies sample audio and flattens SF2 preset/instrument zones into e
 
 ## TEST39 — Multi-program instrument projects
 
-F6 now contains Project bank (000–128) and Project program (000–127) combo boxes, followed by Save project, Save project as, and Export library. Bank/Program navigation follows the main map eight-row grid and silent boundaries. Bank selection never writes anything; Enter moves to Program. Enter on Program stores a snapshot of the current instrument in that slot (occupied slots require confirmation with Cancel initially focused). Space loads the stored instrument into F3; Delete removes a saved slot after confirmation. F1 New instrument clears only the working draft, not the library. New project clears the entire saved project. Ctrl+S writes the whole project including the working draft and committed programs. Save before closing REAPER. The original source files and the main LSFX map remain unchanged.
+F6 now contains Project bank (000–128) and Project program (000–127) combo boxes, followed by Save project, Save project as, and Export library. Bank/Program navigation follows the main map eight-row grid and silent boundaries. Bank selection never writes anything; Enter moves to Program. Enter on Program stores a snapshot of the current instrument in that slot (occupied slots require confirmation with Cancel initially focused). Space loads the stored instrument into F3; Delete removes a saved slot after confirmation. F1 New instrument clears only the working draft, not the library. New project clears the entire in-memory project after confirmation, without deleting its saved file. Ctrl+S writes the whole project including the working draft and committed programs. Save before closing REAPER. The original source files and the main LSFX map remain unchanged.
 
-Project archive version 3 stores one shared sample pool with per-program references, names, zones and modulators. Versions 1 and 2 open as editable drafts; commit them to an address in F6. A project has one format; switching formats is disabled while committed programs exist. Export writes only committed slots: SF2 generates a single standard PCM16 SoundFont at the assigned bank/program addresses. SFZ generates a new folder with one SFZ per slot, shared Samples and Programs.csv (SFZ has no native MIDI bank table). Existing destination files/folders are never overwritten. Load the exported files manually in the main map. Project storage remains lossless. SF2 may need distinct sample entries where root, trim, loop or baked gain differ. Limits: 4096 unique samples and 1 GiB original audio across the project; up to 4096 committed zones plus the current draft. Native SF2 table limits also apply.
+Project archive version 3 stores one shared sample pool with per-program references, names, zones and modulators. Versions 1 and 2 open as editable drafts; commit them to an address in F6. A project has one format; switching formats is disabled while committed programs exist. Export writes only committed slots: SF2 generates a single standard PCM16 SoundFont at the assigned bank/program addresses. SFZ generates a new folder with one SFZ per slot, shared Samples and Programs.csv (SFZ has no native MIDI bank table). Existing destination files/folders were not overwritten in TEST39; TEST42 permits confirmed SF2 replacement in F6. SFZ folders still require a new name. Load the exported files manually in the main map. Project storage remains lossless. SF2 may need distinct sample entries where root, trim, loop or baked gain differ. Limits: 4096 unique samples and 1 GiB original audio across the project; up to 4096 committed zones plus the current draft. Native SF2 table limits also apply.
 
 ## TEST38 — Independent folder history and contextual modulation
 

@@ -229,7 +229,32 @@ void testInstrumentEditor(const juce::File& sfz) {
     require(bundle.programs.size()==2&&bundle.programs.at({2,4}).name=="First"&&bundle.programs.at({128,0}).zones[0].low==62,"Library archive lost addresses or mapping");
     require(bundle.draft.samples[0].bytes==bundle.programs.at({2,4}).samples[0].bytes&&bundle.programs.at({2,4}).samples[0].bytes==bundle.programs.at({128,0}).samples[0].bytes,"Archive failed shared resource identity");
     {juce::ZipFile zip(multi);require(zip.getNumEntries()==2,"Archive duplicated original sample");}
+    // New project is allowed regardless of dirty state. Detach from disk and
+    // erase all editor history without changing the saved archive.
+    juce::MemoryBlock archiveBytes;require(multi.loadFileAsData(archiveBytes),"Read saved library before reset");
+    for(bool dirty:{false,true})for(auto format:{ie::Format::sf2,ie::Format::sfz}){
+        ie::Draft draft;draft.project=bundle.draft;draft.project.format=format;draft.programs=bundle.programs;
+        draft.savedFile=multi;draft.dirty=dirty;draft.undo.push_back(draft.project);draft.redo.push_back(draft.project);draft.clipboard=draft.project.zones.front();
+        draft.position={5,3,4,7,2,36,3,14,2,1,1,128,4};
+        ie::startNewProject(draft);
+        require(draft.project.format==format&&draft.project.name=="New Instrument"&&draft.project.samples.empty()&&draft.project.zones.empty()&&draft.programs.empty(),"New project did not clear editor contents");
+        require(draft.savedFile==juce::File{}&&!draft.dirty&&draft.undo.empty()&&draft.redo.empty()&&!draft.clipboard,"New project retained old save target or edit history");
+        const auto& pos=draft.position;
+        require(pos.page==0&&pos.sample==0&&pos.zone==0&&pos.parameter==0&&pos.mode==0&&pos.start==60&&pos.step==0&&pos.focus==10&&pos.modSource==129&&pos.modRow==0&&pos.modColumn==0&&pos.bank==0&&pos.program==0,"New project retained navigation state");
+        juce::MemoryBlock after;require(multi.loadFileAsData(after)&&after==archiveBytes,"New project changed the saved archive");
+    }
     auto multiSf2=ie::exportLibrary(bundle.draft,bundle.programs,dir.getChildFile("Library.sf2"));
+    const auto originalExport=multiSf2.getSize();require(originalExport>0,"Initial library export missing");
+    juce::MemoryBlock originalBytes;require(multiSf2.loadFileAsData(originalBytes),"Cannot read initial export");
+    auto unchanged=[&]{juce::MemoryBlock bytes;return multiSf2.loadFileAsData(bytes)&&bytes==originalBytes;};
+    bool refusedLibrary=false;try{ie::exportLibrary(bundle.draft,bundle.programs,multiSf2);}catch(const std::exception&){refusedLibrary=true;}
+    require(refusedLibrary&&unchanged(),"Unconfirmed export changed an existing SF2");
+    auto replacement=bundle.programs;replacement.at({2,4}).name="Replacement";
+    auto invalid=replacement;invalid.at({2,4}).zones.clear();bool invalidRefused=false;
+    try{ie::exportLibrary(bundle.draft,invalid,multiSf2,true);}catch(const std::exception&){invalidRefused=true;}
+    require(invalidRefused&&unchanged(),"Failed confirmed export changed existing SF2");
+    require(ie::exportLibrary(bundle.draft,replacement,multiSf2,true)==multiSf2&&!unchanged(),"Confirmed SF2 replacement failed");
+    {lsfx::sf2export::Source verified(ie::pathOf(multiSf2));require(verified.presets.count({2,4})==1&&verified.presets.count({128,0})==1,"Replacement lost program addresses");}
     for(int bank:{2,128}){Processor sampler;sampler.prepareToPlay(44100,256);sampler.loadFile(multiSf2);waitReady(sampler);setChoice(sampler.effectsParameter(),0);int ch=bank==128?9:0;sampler.select(ch,bank,bank==128?0:4);juce::MidiBuffer midi;midi.addEvent(juce::MidiMessage::noteOn(ch+1,bank==128?62:60,juce::uint8(100)),0);require(render(sampler,midi,4)[0]>1e-5f,"Exported library bank/program not audible");}
     bundle.draft.format=ie::Format::sfz;for(auto& item:bundle.programs)item.second.format=ie::Format::sfz;
     auto multiSfz=ie::exportLibrary(bundle.draft,bundle.programs,dir.getChildFile("Library SFZ.sfz"));require(multiSfz.getChildFile("Samples").getNumberOfChildFiles(juce::File::findFiles)==1,"SFZ library duplicated audio");

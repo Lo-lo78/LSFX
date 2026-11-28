@@ -1,3 +1,13 @@
+# TEST43 — New project reset
+
+- REAPER/NVDA: create a multi-program project, save it, return to F1 New project. Confirm is always offered, even if saved or dirty; Cancel initially focused. Escape/Cancel returns to New project with all data unchanged. Repeat, Tab to Confirm and Enter: F1 Format is focused, name is New Instrument, F2/F3 empty, F6 Bank 000/Program 000 and all slots empty, undo/redo cannot restore the old instrument. Test a dirty unsaved project and a dirty previously saved project as well. Ctrl+S must open the save dialog, not overwrite the old archive. Open the old archive to confirm programs remain intact. Main map and previously exported SF2 files are unchanged. Repeat in SFZ format and with an active preview note. New instrument continues to preserve F6 slots.
+- Hybrid smoke includes a reset regression for clean/dirty SF2/SFZ drafts, all navigation defaults, history, old save target and byte-identical archive. Requires the Windows/JUCE build; portable model regression can be run separately.
+
+# TEST42 — Native F6 overwrite and focus return
+
+- REAPER/NVDA: in F6 select a saved bank/program, activate Export library, export a new SF2. Repeat with the same filename. Windows should ask whether to replace it; No returns to the native save dialog, Yes exports and returns to F6 Export library. Escape/Cancel returns to the same button without changing the existing file. Verify bank/program, keyboard Tab/Shift+Tab and NVDA focus announcement after completion, cancellation and a failed export (e.g. locked destination). Repeat with an incorrect extension; no file is written. SFZ existing folder is still refused, with focus restored.
+- Hybrid smoke includes unchanged destination bytes on unconfirmed or invalid exports, successful confirmed replacement and preserved program addresses. Windows integration and native dialog behavior require CI/manual verification.
+
 # TEST41 — Imported program level fidelity
 
 - C++ model regression: native attenuation 309 centibels becomes -12.36 dB in F3, exports as the original 309, and reimports without drift. Native pan, timecents and sustain survive the round trip, with the original generator discarded when the UI value is changed. Positive/fractional SFZ gain and legacy Level conversion covered. Matching preset velocity modulation retains the default attenuation modulator contribution.
