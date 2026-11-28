@@ -14,7 +14,7 @@ static void compareImportedLevel(bool extended=false){
     if(extended){reg.exactGenerators={{46,64},{47,83},{51,2},{52,13},{56,90}};reg.nativeMods={{128+74,51,2,0,0},{128+74,0,30,0,0},{128+74,56,40,0,0}};}
     lsfx::sfzexport::Report report;lsfx::sfzexport::convertRegions({reg},"Gain test",source,audio,report);
     auto p=importSF2Program(source,0,0).project;require(p.zones[0].level==-1236,"Imported attenuation is not in audible dB");
-    auto decode=[](const Sample& s){lsfx::sfzexport::Audio a;a.rate=44100;a.channels=1;const auto& b=*s.bytes;for(size_t i=44;i+1<b.size();i+=2)a.pcm.push_back(signed16(u16(b,i))/32768.0f);return a;};
+    auto decode=[](const Sample& s){lsfx::sfzexport::Audio a;a.rate=44100;a.channels=1;const auto& b=*s.bytes;auto width=u16(b,34)/8;for(size_t i=44;i<44+u32(b,40);i+=width){if(width==2)a.pcm.push_back(signed16(u16(b,i))/32768.f);else a.pcm.push_back((signed16(u16(b,i+1))*256+b[i])/8388608.f);}return a;};
     lsfx::sfzexport::Report ex;lsfx::sfzexport::convertRegions(regions(p),p.name,exported,[&](const Path&){return decode(p.samples[0]);},ex);
     FluidEditorBank bank(p,decode);
     auto measure=[&](const Path* path,int velocity){

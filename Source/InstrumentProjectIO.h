@@ -46,7 +46,7 @@ inline LibraryImport importSourceLibrary(const juce::File& file){
     auto imported=importLoadedSource(file,0,0);Library programs;programs.emplace(Address{0,0},std::move(imported.project));return finishLibraryImport(std::move(programs),std::move(imported.warnings));
 }
 inline sfzexport::Audio decode(juce::AudioFormatManager& formats,const Sample& s) {
-    auto r=readerFor(formats,*s.bytes);sfzexport::Audio a;a.rate=int(r->sampleRate);a.channels=int(r->numChannels);a.root=s.root;
+    auto r=readerFor(formats,*s.bytes);sfzexport::Audio a;a.rate=int(r->sampleRate);a.channels=int(r->numChannels);a.root=s.root;a.sourceBytes=s.bytes->size();a.sourceBits=int(r->bitsPerSample);
     a.pcm.resize(size_t(r->lengthInSamples)*size_t(a.channels));juce::AudioBuffer<float> block(a.channels,32768);
     for(juce::int64 pos=0;pos<r->lengthInSamples;) {int n=int(std::min<juce::int64>(32768,r->lengthInSamples-pos));require(r->read(&block,0,n,pos,true,a.channels==2),"Cannot decode sample");for(int i=0;i<n;++i)for(int ch=0;ch<a.channels;++ch)a.pcm[size_t(pos+i)*a.channels+ch]=block.getSample(ch,i);pos+=n;}
     return a;
@@ -140,12 +140,12 @@ inline juce::File exportInstrument(const Project& p,const juce::File& target) {
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.count({0,0})==1,"Generated SoundFont missing program 0");}
     installNew(temp.getFile(),target);return target;
 }
-inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target,bool replaceConfirmedSF2=false,sfzexport::Report* report=nullptr){
+inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target,bool replaceConfirmedSF2=false,sfzexport::Report* report=nullptr,bool highResolution=true){
     require(!library.empty(),"Save at least one program in F6 before exporting");
     require(!target.exists()||(target.hasFileExtension("sf2")&&replaceConfirmedSF2&&target.existsAsFile()),"Destination exists; choose a new name");
     if(target.hasFileExtension("sfz")){return fileOf(exportSFZLibrary(work,library,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension()))));}
     require(target.hasFileExtension("sf2"),"Invalid SF2 destination");juce::TemporaryFile temp(target);juce::AudioFormatManager formats;formats.registerBasicFormats();
-    {std::fstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open export file");Project label;label.format=Format::sf2;label.name=ss(target.getFileNameWithoutExtension());if(label.name.empty()||label.name.size()>256)label.name="LSFX library";writeSF2Library(label,library,out,[&](const Sample& sample){return decode(formats,sample);},report);}
+    {std::fstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open export file");Project label;label.format=Format::sf2;label.name=ss(target.getFileNameWithoutExtension());if(label.name.empty()||label.name.size()>256)label.name="LSFX library";writeSF2Library(label,library,out,[&](const Sample& sample){return decode(formats,sample);},report,highResolution);}
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.size()==library.size(),"Export lost programs");for(const auto& item:library)require(verified.presets.count(item.first)==1,"Export lost a program address");}
     // The native save dialog already confirmed the exact SF2 path. Only
     // replace after the complete temporary SoundFont has been validated.

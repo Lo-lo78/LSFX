@@ -47,7 +47,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     if(reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0)
         throw lsfx::sfzexport::SampleUnavailable("Unsupported SFZ sample channel count or empty audio");
     if(reader->lengthInSamples>100000000)throw std::runtime_error("SFZ sample exceeds supported frame limit: "+path.u8string());
-    a.channels=int(reader->numChannels); a.rate=int(reader->sampleRate);
+    a.channels=int(reader->numChannels); a.rate=int(reader->sampleRate);a.sourceBytes=uint64_t(sampleFile.getSize());a.sourceBits=int(reader->bitsPerSample);
     const auto& meta=reader->metadataValues;
     a.root=meta.getValue("MidiUnityNote","60").getIntValue();
     if(meta.getValue("NumSampleLoops","0").getIntValue()>0) {
@@ -66,7 +66,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST53";
+constexpr auto lsfxVersion="0.99.3 TEST55";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -1510,6 +1510,16 @@ static void speak(juce::Component& source,const juce::String& message) {
     // No generic JUCE announcement fallback: it may use standalone speech.
 }
 
+// Shared resolution chooser: both export paths use the same accessible JUCE menu.
+// A dismissed menu never starts an export. The callback runs after dismissal.
+static void showSoundFontDepthMenu(juce::Component& target,std::function<void(int)> selected) {
+    juce::PopupMenu menu;
+    menu.addItem(1,"24 bit");
+    menu.addItem(2,"16 bit");
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target).withInitiallySelectedItem(1),
+        [selected=std::move(selected)](int id){juce::MessageManager::callAsync([selected,id]{selected(id);});});
+}
+
 #include "InstrumentEditorPanel.h"
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer, private juce::KeyListener, private juce::ListBoxModel, private juce::FocusChangeListener {
@@ -1517,7 +1527,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST53":"LSFX 0.99.3 TEST53 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST55":"LSFX 0.99.3 TEST55 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1582,10 +1592,10 @@ public:
         panelText.onReturnKey=[this]{if(panelMode==Panel::name&&panelAction) {auto action=panelAction;action();}};
         panelText.onEscapeKey=[this]{cancelPanel();};
         panelLabel.setTitle("Preset information"); panelLabel.setJustificationType(juce::Justification::centredLeft); addAndMakeVisible(panelLabel);
-        setup(exportButton,"Export SoundFont",42); exportButton.setDescription("Alt+E"); exportButton.onClick=[this]{browseExport();};
+        setup(exportButton,"Export SoundFont",42); exportButton.setDescription("Choose 24 or 16 bit from the export menu. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(aboutButton,"About",44); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail;
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nSF2.04 24-bit import, preview and export. Alt+E or Export SoundFont opens a 24/16 bit menu. In F6, Export SF2 library opens the same menu. Up/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -1740,6 +1750,7 @@ private:
     std::shared_ptr<ExportJob> exportJob;
     std::thread exportThread;
     int exportProgressShown=-1;
+    bool exportDepthMenuOpen=false;
     Keyed<juce::TextButton> aboutButton{"About"},aboutProject{"Project"},aboutContact{"Contact"},aboutClose{"Close"};
     Keyed<juce::TextEditor> aboutInfo{"About LSFX"};
     Panel panelMode=Panel::none;
@@ -2107,7 +2118,7 @@ private:
         speak(control,control.getText());
     }
     bool handleKey(const juce::KeyPress& k,juce::Component* origin) {
-        if(panelMode==Panel::instrument) return false; // editor owns its own keyboard context
+        if(panelMode==Panel::instrument||exportDepthMenuOpen) return false; // modal menu/editor owns its keyboard context
         origin=keyboardControl(origin);
         if(returnFromChooser&&!chooser&&!importInProgress) {
             if(focusId(origin)!=chooserReturn) {
@@ -2132,7 +2143,7 @@ private:
         if(routeCh>=0) lastRouteChannel=routeCh;
         if(outputCh>=0) lastGainChannel=outputCh;
         // Leave the host and the native combo popup in control of their own keys.
-        if(chooser||catalogBusy) return false;
+        if(chooser||catalogBusy||exportDepthMenuOpen) return false;
         if(ctrl&&!alt&&!mods.isShiftDown()&&code==juce::KeyPress::returnKey&&(panelMode==Panel::none||panelMode==Panel::notes)) {proc.allOff();if(origin)speak(*origin,"All sounds off");return true;}
         if(ctrl&&alt&&!mods.isShiftDown()&&(ch=='m'||code=='M'||code=='m')&&(panelMode==Panel::none||panelMode==Panel::notes)) {
             const bool accepted=proc.resetMidi();
@@ -2188,7 +2199,7 @@ private:
             if(ch=='i') { requestInitialize(origin); return true; }
             if(code==juce::KeyPress::returnKey) {openNoteGrid();return true;}
             if(ch=='a') {openAbout(); return true;}
-            if(ch=='e') {browseExport();return true;}
+            if(ch=='e') {chooseExportDepth();return true;}
             if(ch=='t') {openInstrumentEditor();return true;}
             if(ch=='s') {showStatus(); return true;}
             if(ch=='l') {openParameters();return true;}
@@ -2278,6 +2289,7 @@ private:
             if(horizontal) {changeStep(level,direction);return true;}
             if(vertical||page||boundary) {changeMainLevel(direction,page,boundary);return true;}
         }
+        if(origin==&exportButton&&!alt&&!ctrl&&(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)){exportButton.triggerClick();return true;}
         if(dynamic_cast<juce::Button*>(origin)&&(horizontal||vertical||page||boundary)) return true;
         return false;
     }
@@ -2526,7 +2538,7 @@ private:
         announce("Preset selected. "+f.getFileNameWithoutExtension());
     }
     void maybePromptMissing() {
-        if(panelMode!=Panel::none||chooser||cached.loading||cached.revision==missingPromptRevision||!cached.status.startsWith("SoundFont not found: ")) return;
+        if(panelMode!=Panel::none||chooser||exportDepthMenuOpen||cached.loading||cached.revision==missingPromptRevision||!cached.status.startsWith("SoundFont not found: ")) return;
         if(!isShowing()||getPeer()==nullptr||!getPeer()->isFocused()||!hasKeyboardFocus(true)) return;
         missingPromptRevision=cached.revision;
         const auto missing=cached.status.fromFirstOccurrenceOf("SoundFont not found: ",false,false);
@@ -2823,34 +2835,50 @@ private:
         juce::Component::SafePointer<Editor> safe(this);
         juce::Timer::callAfterDelay(150,[safe]{if(auto* e=safe.getComponent();e&&e->panelMode==Panel::exportProgress&&e->isShowing()&&e->getPeer()&&e->getPeer()->isFocused()&&!e->panelCancel.hasKeyboardFocus(true)) {e->focus(e->panelCancel);e->announce(e->panelLabel.getText());}});
     }
-    void browseExport() {
+    void chooseExportDepth() {
+        if(chooser||catalogBusy||importInProgress||exportJob||exportDepthMenuOpen||panelMode!=Panel::none) return;
+        if(gridOpen) showGrid(false,&exportButton);
+        initialFocusPending=false; returnFromChooser=false;
+        focus(exportButton);
+        rememberFocus(focusId(&exportButton));
+        exportDepthMenuOpen=true;
+        juce::Component::SafePointer<Editor> safe(this);
+        showSoundFontDepthMenu(exportButton,[safe](int id){if(auto* e=safe.getComponent()){
+            e->exportDepthMenuOpen=false;
+            if(e->panelMode!=Panel::none||!e->isShowing()) return;
+            if(id!=1&&id!=2){e->returnTo(e->focusId(&e->exportButton));return;}
+            e->focus(e->exportButton);
+            e->browseExport(id==1);
+        }});
+    }
+    void browseExport(bool highResolution) {
         if(chooser||catalogBusy||importInProgress||exportJob||panelMode!=Panel::none) return;
-        const int id=focusId(juce::Component::getCurrentlyFocusedComponent()); const int from=id?id:proc.editorMemory.focus;
+        const int from=focusId(&exportButton);
         const auto snapshot=proc.getView();
         if(snapshot.loading) {exportMessage("Wait until instrument loading has completed before exporting.",from);return;}
         if(!snapshot.ready||snapshot.presets.empty()) {exportMessage("The map is empty. Nothing to export.",from);return;}
         std::vector<lsfx::sf2export::Entry> entries;
         for(const auto& p:snapshot.presets) {
-            if(!juce::File(p.path).hasFileExtension("sf2;sfz")) {exportMessage("Export supports PCM16 SF2 and sampled SFZ sources only. Nothing was exported.",from);return;}
+            if(!juce::File(p.path).hasFileExtension("sf2;sfz")) {exportMessage("Export supports PCM16/PCM24 SF2 and sampled SFZ sources only. Nothing was exported.",from);return;}
             if(p.bank>128) {exportMessage("A mapped bank is outside the standard SF2 range 0 to 128. Nothing was exported.",from);return;}
             entries.push_back({exportPath(juce::File(p.path)),p.sourceBank,p.sourceProgram,p.bank,p.program});
         }
         rememberFocus(from); initialFocusPending=false; returnFromChooser=false; pendingReturnMessage.clear();
         auto dir=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const auto saved=setting("exportDirectory"); if(juce::File::isAbsolutePath(saved)&&juce::File(saved).isDirectory()) dir=juce::File(saved);
-        chooser=std::make_unique<juce::FileChooser>("Export SoundFont",dir.getChildFile("My SoundFont.sf2"),"*.sf2",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>(highResolution?"Export SoundFont (24 bit)":"Export SoundFont (16 bit)",dir.getChildFile("My SoundFont.sf2"),"*.sf2",true,false,this);
         juce::Component::SafePointer<Editor> safe(this);
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,from,entries=std::move(entries)](const juce::FileChooser& fc) mutable {
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,from,entries=std::move(entries),highResolution](const juce::FileChooser& fc) mutable {
             auto file=fc.getResult();
-            juce::MessageManager::callAsync([safe,from,file,entries=std::move(entries)]() mutable {if(auto* e=safe.getComponent()) {
+            juce::MessageManager::callAsync([safe,from,file,entries=std::move(entries),highResolution]() mutable {if(auto* e=safe.getComponent()) {
                 e->chooser.reset();
                 if(file==juce::File{}) {e->returnTo(from);return;}
                 if(!file.hasFileExtension("sf2")) {e->exportMessage("Please choose a filename ending in .sf2. Nothing was exported.",from);return;}
-                e->startExport(file,std::move(entries),from);
+                e->startExport(file,std::move(entries),from,highResolution);
             }});
         });
     }
-    void startExport(juce::File file,std::vector<lsfx::sf2export::Entry> entries,int from) {
+    void startExport(juce::File file,std::vector<lsfx::sf2export::Entry> entries,int from,bool highResolution) {
         const auto destination=exportPath(file);
         for(const auto& p:entries) {std::error_code ec;if(destination==p.path||std::filesystem::equivalent(destination,p.path,ec)) {exportMessage("Cannot overwrite a source SoundFont. Choose a new filename.",from);return;}}
         rememberSetting("exportDirectory",file.getParentDirectory().getFullPathName());
@@ -2859,15 +2887,15 @@ private:
         hideMainForPanel(); hidePanelControls();panelMode=Panel::exportProgress;panelReturn=from;
         setPanelLabel("Exporting SoundFont, 0 percent"); panelCancel.setButtonText("Cancel"); panelCancel.setTitle("Cancel"); panelCancel.setDescription("Cancels SoundFont export");
         panelLabel.setVisible(true);panelCancel.setVisible(true);resized();repaint();focus(panelCancel);announce(panelLabel.getText());
-        try {exportThread=std::thread([job,file,entries=std::move(entries)]() mutable {
+        try {exportThread=std::thread([job,file,entries=std::move(entries),highResolution]() mutable {
             try {
                 job->report="Destination: "+file.getFullPathName()+"\n\n";
                 juce::TemporaryFile temp(file);
                 // Convert each distinct SFZ only once, then use the validated selective SF2 assembler.
                 juce::AudioFormatManager formats; formats.registerBasicFormats();
-                lsfx::sfzexport::Decode decode=[&](const lsfx::sf2export::Path& path) {return decodeSfzExportSample(formats,path,&job->cancel);};
+                std::map<lsfx::sf2export::Path,uint64_t> uniqueSampleFiles;std::set<int> inputDepths;lsfx::sfzexport::Decode decode=[&](const lsfx::sf2export::Path& path) {auto a=decodeSfzExportSample(formats,path,&job->cancel);uniqueSampleFiles.emplace(path,a.sourceBytes);if(a.sourceBits>0)inputDepths.insert(a.sourceBits);return a;};
                 std::map<lsfx::sf2export::Path,std::unique_ptr<juce::TemporaryFile>> converted;
-                size_t convertedRegions=0,skippedRegions=0,unavailableRegions=0;
+                size_t convertedRegions=0,skippedRegions=0,unavailableRegions=0;uint64_t referencedFrames=0,selectedFrames=0,intermediateFrames=0;
                 std::map<lsfx::sf2export::Path,lsfx::sfzexport::Report> sourceReports;std::set<lsfx::sf2export::Path> emptySources;std::vector<lsfx::sf2export::Entry> playable;
                 for(auto& entry:entries) {
                     lsfx::sf2export::checkCancel(&job->cancel);
@@ -2877,7 +2905,7 @@ private:
                     if(it==converted.end()&&!emptySources.count(sourcePath)) {
                         auto intermediate=std::make_unique<juce::TemporaryFile>(juce::String(".sf2"));
                         lsfx::sfzexport::Report report;
-                        try {lsfx::sfzexport::convert(entry.path,exportPath(intermediate->getFile()),decode,report,&job->cancel);}
+                        try {lsfx::sfzexport::convert(entry.path,exportPath(intermediate->getFile()),decode,report,&job->cancel,highResolution);}
                         catch(const lsfx::sfzexport::NoSampleRegions&) {emptySources.insert(sourcePath);}
                         catch(const std::exception& error) {throw std::runtime_error(entry.path.u8string()+": "+error.what());}
                         convertedRegions+=report.regions; skippedRegions+=report.skipped; unavailableRegions+=report.sampleSkipped;
@@ -2891,11 +2919,15 @@ private:
                 }
                 if(playable.empty())throw std::runtime_error("No playable programs remain. Nothing was exported.");
                 const auto omittedPrograms=entries.size()-playable.size();
-                lsfx::sf2export::Result result;try {result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress);}catch(const std::exception& e){throw std::runtime_error(std::string("Assembling SoundFont: ")+e.what());}
+                lsfx::sf2export::Result result;try {result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress,highResolution);}catch(const std::exception& e){throw std::runtime_error(std::string("Assembling SoundFont: ")+e.what());}
                 lsfx::sf2export::checkCancel(&job->cancel);
                 if(!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Unable to replace destination file");
-                job->message="SoundFont export completed. Presets: "+juce::String(static_cast<juce::int64>(result.presets))+", instruments: "+juce::String(static_cast<juce::int64>(result.instruments))+", samples: "+juce::String(static_cast<juce::int64>(result.samples))+", sources: "+juce::String(static_cast<juce::int64>(result.sources))+", size: "+juce::String(double(result.bytes)/1000000.0,2)+" MB.";
+                job->message="SoundFont export completed. PCM "+juce::String(result.bits)+" bit. Presets: "+juce::String(static_cast<juce::int64>(result.presets))+", instruments: "+juce::String(static_cast<juce::int64>(result.instruments))+", samples: "+juce::String(static_cast<juce::int64>(result.samples))+", sources: "+juce::String(static_cast<juce::int64>(result.sources))+", size: "+juce::String(double(result.bytes)/1000000.0,2)+" MB.";
+                job->report+="\nPCM accounting (channel frames): before sharing "+juce::String(juce::int64(result.logicalFrames))+", stored including guards "+juce::String(juce::int64(result.storedFrames))+". PCM bytes saved by exact sharing (without guards): "+juce::String(juce::int64((result.logicalFrames-(result.storedFrames-result.guardFrames))*uint64_t(result.bits/8)))+".\n";
                 if(!converted.empty()||!emptySources.empty()) {
+                    for(const auto& item:sourceReports){referencedFrames+=item.second.referencedFrames;selectedFrames+=item.second.selectedFrames;intermediateFrames+=item.second.storedFrames;}
+                    uint64_t uniqueBytes=0;for(const auto& item:uniqueSampleFiles)uniqueBytes+=item.second;job->report+="Unique successfully decoded SFZ audio paths: "+juce::String(juce::int64(uniqueSampleFiles.size()))+", source file bytes: "+juce::String(juce::int64(uniqueBytes))+". Input bit depths:";for(int bits:inputDepths)job->report+=" "+juce::String(bits);job->report+=".\n";
+                    job->report+="SFZ full referenced frames (counted per region): "+juce::String(juce::int64(referencedFrames))+"; selected frames: "+juce::String(juce::int64(selectedFrames))+"; intermediate stored frames including guards: "+juce::String(juce::int64(intermediateFrames))+".\n";
                     job->message+=" SFZ sources: "+juce::String(static_cast<juce::int64>(converted.size()))+", converted regions: "+juce::String(static_cast<juce::int64>(convertedRegions))+", omitted regions: "+juce::String(static_cast<juce::int64>(skippedRegions))+". SFZ conversion is approximate.";
                     if(unavailableRegions)job->message+=" Regions omitted due to unavailable samples: "+juce::String(static_cast<juce::int64>(unavailableRegions))+".";
                     if(omittedPrograms)job->message+=" Programs omitted: "+juce::String(static_cast<juce::int64>(omittedPrograms))+".";

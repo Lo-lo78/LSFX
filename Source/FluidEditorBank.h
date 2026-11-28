@@ -61,10 +61,10 @@ public:
         p.validate();assets.reserve(p.samples.size());
         for(const auto& s:p.samples){auto audio=decode(s);require(audio.channels==1||audio.channels==2,"Invalid preview sample channels");Asset a;a.frames=int(audio.pcm.size()/size_t(audio.channels));a.channels=audio.channels;
             require(a.frames>0,"Invalid decoded editor sample length");
-            std::vector<short> pcm(size_t(a.frames));
-            for(int ch=0;ch<a.channels;++ch){for(int i=0;i<a.frames;++i){float v=audio.pcm[size_t(i)*a.channels+ch];require(std::isfinite(v),"Invalid preview PCM");pcm[size_t(i)]=short(sfzexport::clampRound(double(v)*32768,-32768,32767));}
+            std::vector<short> pcm(size_t(a.frames));std::vector<char> low(size_t(a.frames));
+            for(int ch=0;ch<a.channels;++ch){for(int i=0;i<a.frames;++i){float v=audio.pcm[size_t(i)*a.channels+ch];require(std::isfinite(v),"Invalid preview PCM");auto q=uint32_t(sf2export::pcm24(v));pcm[size_t(i)]=short(q>>8);low[size_t(i)]=uint8_t(q);}
                 auto& slot=a.pcm[size_t(ch)];slot.reset(new_fluid_sample());require(bool(slot),"Cannot allocate editor sample");
-                require(fluid_sample_set_sound_data(slot.get(),pcm.data(),nullptr,unsigned(a.frames),unsigned(audio.rate),1)==FLUID_OK,"Cannot copy editor PCM");
+                require(fluid_sample_set_sound_data(slot.get(),pcm.data(),low.data(),unsigned(a.frames),unsigned(audio.rate),1)==FLUID_OK,"Cannot copy editor PCM");
                 // copy_data=true sets an eight-frame leading guard; loop end is
                 // exclusive for the renderer. Offset generators reference this header.
                 require(fluid_sample_set_loop(slot.get(),8,unsigned(8+a.frames))==FLUID_OK&&fluid_sample_set_pitch(slot.get(),s.root,0)==FLUID_OK,"Cannot configure editor sample");

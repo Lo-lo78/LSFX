@@ -1,5 +1,13 @@
 # LSFX development history (historical TEST builds, not current instructions)
 
+## TEST55 — Shared export resolution menu
+
+One accessible popup for both SF2 export commands, replacing the separate Shift shortcuts.
+
+## TEST54 — SF2.04 PCM24 and conversion improvements
+
+Native 24-bit import, editable preview and both SF2 export paths; selectable 16-bit fallback. Improved naming, velocity and pitch-bend conversion, sample sharing and diagnostics.
+
 # LSFX 0.0.1 TEST26.1
 
 TEST26.1 applies a targeted FluidSynth 2.6.2 patch to the Windows dependency via a vcpkg overlay. The non-VLA fallback macro previously failed to parenthesize its length expression before multiplying by element size. In the 16-group mixer this can underallocate the temporary pointer array, corrupting the stack on first render. Windows verification is mandatory before distribution. No changes to the LSFX DSP, routing, or accessibility behavior relative to TEST26.

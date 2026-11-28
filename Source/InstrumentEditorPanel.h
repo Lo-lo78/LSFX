@@ -6,7 +6,7 @@ class InstrumentEditorPanel final : public juce::Component, private juce::Timer,
     using Zone=lsfx::instrument::Zone;
     using Draft=lsfx::instrument::Draft;
     using Button=Keyed<juce::TextButton>;
-    struct JobResult {std::optional<Project> project;std::optional<lsfx::instrument::Library> programs;juce::File file;juce::String message,importFailureReport;std::set<std::string> warnings;std::vector<Preset> choices;std::optional<lsfx::instrument::Address> activeAddress;};
+    struct JobResult {std::optional<Project> project;std::optional<lsfx::instrument::Library> programs;juce::File file;juce::String message,importFailureReport,exportReport;std::set<std::string> warnings;std::vector<Preset> choices;std::optional<lsfx::instrument::Address> activeAddress;};
 public:
     InstrumentEditorPanel(Draft& d,std::function<void()> close,std::function<void(const Project&,int)> preview,std::function<juce::String()> previewStatus,std::function<void()> panic,std::vector<Preset> sources={},int current=-1)
         :draft(d),closeAction(std::move(close)),previewAction(std::move(preview)),statusAction(std::move(previewStatus)),panicAction(std::move(panic)),loadedSources(std::move(sources)),currentSourceCode(current) {
@@ -24,7 +24,7 @@ public:
         editProgram.onChange=[this]{if(!busy&&!confirmAction&&editProgram.getSelectedId()>0){auto dest=lsfx::instrument::Address{bankIndex,editProgram.getSelectedId()-1};updateProgramList();selectWorkingAddress(dest,0,&editProgram);}};
         projectBank.onChange=[this]{if(!busy){bankIndex=std::max(0,projectBank.getSelectedId()-1);updateProgramList();}};
         projectProgram.onChange=[this]{if(!busy)programIndex=std::max(0,projectProgram.getSelectedId()-1);};
-        setup(saveButton,"Save project",12,[this]{save(false);});setup(saveAsButton,"Save project as",13,[this]{save(true);});setup(exportButton,"Export SF2 library",14,[this]{requestExport(true);});setup(exportSfzButton,"Export current instrument as SFZ",15,[this]{requestExport(false);});
+        setup(saveButton,"Save project",12,[this]{save(false);});setup(saveAsButton,"Save project as",13,[this]{save(true);});setup(exportButton,"Export SF2 library",14,[this]{chooseExportDepth();});exportButton.setDescription("Opens a menu to choose 24 or 16 bit.");setup(exportSfzButton,"Export current instrument as SFZ",15,[this]{requestExport(false);});
         setup(confirmButton,"Confirm",20,[this]{finishConfirm(true);});setup(cancelButton,"Cancel",21,[this]{finishConfirm(false);});confirmButton.setVisible(false);cancelButton.setVisible(false);
         setup(closeButton,"Close instrument editor",30,[this]{closeEditor();});
         details.setAccessible(false);details.setJustificationType(juce::Justification::centredLeft);addAndMakeVisible(details);
@@ -66,7 +66,7 @@ private:
     Button loadedPicker,format,newProject,importInstrumentButton,importLibraryButton,openProject,sampleCell,zonePicker,modCell,sourceCell,importButton,mappingMode,chromaticStart,removeSample,addZoneButton,zoneCell,duplicateZone,deleteZone,saveButton,saveAsButton,exportButton,exportSfzButton,newInstrument,confirmButton,cancelButton,closeButton;
     Keyed<juce::ComboBox> editBank,editProgram,projectBank,projectProgram;std::function<void()> confirmAction;juce::Component* confirmOrigin=nullptr;int bankIndex=0,programIndex=0;
     Keyed<juce::TextEditor> name;
-    juce::String lastImportReport;
+    juce::String lastImportReport,lastEditorExportReport;
     juce::Label message,details;juce::Rectangle<int> gridBounds;
     int page=0,sampleIndex=0,zoneIndex=0,column=0,modeIndex=0,startNote=60,stepIndex=0,lastFocus=10;
     bool busy=false,picking=false;int pickerIndex=0,modSource=129,modRow=0,modColumn=0;
@@ -77,7 +77,7 @@ private:
     void rememberPosition(){if(confirmAction&&confirmOrigin)lastFocus=confirmOrigin->getExplicitFocusOrder();draft.position={page,sampleIndex,zoneIndex,column,modeIndex,startNote,stepIndex,lastFocus,modSource,modRow,modColumn,bankIndex,programIndex};}
     juce::Component* rememberedControl(){for(int i=0;i<getNumChildComponents();++i){auto* c=getChildComponent(i);if(c->isVisible()&&c->getWantsKeyboardFocus()&&c->getExplicitFocusOrder()==lastFocus)return c;}return &primary();}
     std::unique_ptr<juce::FileChooser> chooser;std::thread worker;
-    bool exportReturnPending=false,exportIsSF2=true;juce::uint32 exportReturnedAt=0;juce::String exportReturnMessage;
+    bool exportReturnPending=false,exportIsSF2=true,exportDepthMenuOpen=false;juce::uint32 exportReturnedAt=0;juce::String exportReturnMessage;
     static constexpr int steps[]={1,5,10,20,50,100,500,1000,10000};
     template<class C> void setup(Keyed<C>& c,const juce::String& text,int order){c.setName(text);c.setTitle(text);c.setExplicitFocusOrder(order);c.setWantsKeyboardFocus(true);c.keyHandler=[this](const juce::KeyPress& k,juce::Component* origin){return handle(k,origin);};addAndMakeVisible(c);}
     void setup(Button& b,const juce::String& text,int order,std::function<void()> action){setup<juce::TextButton>(b,text,order);b.setButtonText(text);b.onClick=[this,action=std::move(action)]{if(!busy&&!chooser)action();};}
@@ -232,10 +232,10 @@ private:
         else if(member==&Zone::loopMode)hi=p().format==Format::sf2?2:3;else if(member==&Zone::startFrame)hi=end;else if(member==&Zone::endFrame)hi=last;else if(member==&Zone::loopStart){lo=p().format==Format::sf2&&z.loopMode?0:z.startFrame;hi=lsfx::instrument::effectiveLoopEnd(z,sample);}else if(member==&Zone::loopEnd)hi=p().format==Format::sf2&&z.loopMode?last:end;
         int n=z.*member,step=(member==&Zone::sample||member==&Zone::loopMode||member==&Zone::trigger||member==&Zone::offMode||member==&Zone::filterType||member==&Zone::sustainSwitch)?1:steps[stepIndex];if(member==&Zone::level&&p().format==Format::sf2)step*=4;if(code==juce::KeyPress::backspaceKey)n=param.def;else if(code==juce::KeyPress::homeKey)n=hi;else if(code==juce::KeyPress::endKey)n=lo;else if(code==juce::KeyPress::upKey)n+=step;else if(code==juce::KeyPress::downKey)n-=step;else if(code==juce::KeyPress::pageUpKey)n+=step*10;else if(code==juce::KeyPress::pageDownKey)n-=step*10;else return;n=juce::jlimit(lo,hi,n);if(n==z.*member&&!(code==juce::KeyPress::backspaceKey&&std::any_of(z.nativeGenerators.begin(),z.nativeGenerators.end(),[&](const auto& g){return lsfx::instrument::nativeGeneratorMember(g.id)==member;})))return;z.*member=n;z.nativeGenerators.erase(std::remove_if(z.nativeGenerators.begin(),z.nativeGenerators.end(),[&](const auto& g){return lsfx::instrument::nativeGeneratorMember(g.id)==member;}),z.nativeGenerators.end());
         if(member==&Zone::sample){z.startFrame=z.loopStart=z.offsetRandom=0;z.endFrame=z.loopEnd=-1;}lsfx::instrument::clampFrames(z,p().samples[size_t(z.sample)],p().format);snapshot();p().zones[size_t(zoneIndex)]=z;changed();say(zoneCell,zoneText());}
-    bool handle(const juce::KeyPress& k,juce::Component* origin){if(chooser)return false;const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
+    bool handle(const juce::KeyPress& k,juce::Component* origin){if(chooser||exportDepthMenuOpen)return false;const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
         if(busy)return true;
         exportReturnPending=false;
-        if(ctrl&&shift&&!alt&&ch=='c'&&lastImportReport.isNotEmpty()){juce::SystemClipboard::copyTextToClipboard(lastImportReport);notify("Import report copied");return true;}
+        if(ctrl&&shift&&!alt&&ch=='c'){auto report=page==5&&lastEditorExportReport.isNotEmpty()?lastEditorExportReport:lastImportReport;if(report.isNotEmpty()){juce::SystemClipboard::copyTextToClipboard(report);notify("Editor report copied");return true;}}
         if(confirmAction){if(!alt&&!ctrl&&key==juce::KeyPress::escapeKey){finishConfirm(false);return true;}if(!alt&&!ctrl&&key==juce::KeyPress::tabKey){focus(origin==&cancelButton?static_cast<juce::Component&>(confirmButton):static_cast<juce::Component&>(cancelButton));return true;}if(!alt&&!ctrl&&(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey)){finishConfirm(origin==&confirmButton);return true;}return true;}
         if(sourcePicking){if(alt||ctrl)return true;if(key==juce::KeyPress::escapeKey){if(sourceFromDisk)skipLoadedSource();else showPage(0);return true;}if(key==juce::KeyPress::tabKey){if(shift&&!sourceFromDisk)showPage(0);else skipLoadedSource();return true;}if(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey){acceptLoadedSource();return true;}navigateLoadedSource(key);return true;}
         if(!alt&&!ctrl){if(key==juce::KeyPress::F1Key){showPage(0);return true;}if(key==juce::KeyPress::F2Key){showPage(1);return true;}if(key==juce::KeyPress::F3Key){showPage(2);return true;}if(key==juce::KeyPress::F4Key){showPage(3);return true;}if(key==juce::KeyPress::F5Key){showPage(4);return true;}if(key==juce::KeyPress::F6Key){showPage(5);return true;}if(key==juce::KeyPress::escapeKey){if(picking)showPage(1);else closeEditor();return true;}}
@@ -278,7 +278,7 @@ private:
     juce::String filename(){auto n=juce::File::createLegalFileName(lsfx::instrument::js(p().name)).trim();return n.isEmpty()||n=="."||n==".."?juce::String("New Instrument"):n;}
     void runJob(std::function<JobResult()> task,std::function<void(JobResult&&)> finish,const juce::String& text,bool exportReturn=false){if(busy)return;if(worker.joinable())worker.join();busy=true;if(exportReturn)returnFromExport(text);else notify(text);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
         try{worker=std::thread([safe,task=std::move(task),finish=std::move(finish),exportReturn]() mutable {JobResult r;bool ok=false;try{r=task();ok=true;}catch(const lsfx::sfzexport::NoSampleRegions& e){r.importFailureReport=juce::String::fromUTF8(e.what());r.message="Instrument editor: No playable sampled regions remain. Ctrl+Shift+C copies full report.";}catch(const std::bad_alloc&){r.message="Instrument editor: Not enough available RAM for this operation";}catch(const std::exception& e){r.message=juce::String("Instrument editor: ")+juce::String::fromUTF8(e.what());}catch(...){r.message="Instrument editor operation failed";}
-            juce::MessageManager::callAsync([safe,ok,r=std::move(r),finish=std::move(finish),exportReturn]() mutable {if(auto* panel=safe.getComponent()){if(panel->worker.joinable())panel->worker.join();panel->busy=false;if(exportReturn){panel->updateAll();panel->returnFromExport(r.message);}else{if(ok)finish(std::move(r));else{if(r.importFailureReport.isNotEmpty())panel->lastImportReport=r.importFailureReport;panel->notify(r.message);}panel->updateAll();panel->focusAfterDialog();}}});
+            juce::MessageManager::callAsync([safe,ok,r=std::move(r),finish=std::move(finish),exportReturn]() mutable {if(auto* panel=safe.getComponent()){if(panel->worker.joinable())panel->worker.join();panel->busy=false;if(exportReturn){panel->lastEditorExportReport=r.message+"\n"+r.exportReport;panel->updateAll();panel->returnFromExport(r.message+". Ctrl+Shift+C copies report.");}else{if(ok)finish(std::move(r));else{if(r.importFailureReport.isNotEmpty())panel->lastImportReport=r.importFailureReport;panel->notify(r.message);}panel->updateAll();panel->focusAfterDialog();}}});
         });}catch(...){busy=false;if(exportReturn)returnFromExport("Cannot start instrument editor worker");else notify("Cannot start instrument editor worker");}
     }
     juce::String loadedChoiceText() const {
@@ -360,29 +360,42 @@ private:
     void browseOpen(){if(busy||chooser)return;if(draft.dirty&&(!p().samples.empty()||!draft.programs.empty()||draft.savedFile!=juce::File{})){notify("Save current project before opening another");return;}chooser=std::make_unique<juce::FileChooser>("Open instrument project",recalledDirectory("editorOpenDirectory",directory()),"*.lsfx-instrument",true,false,this);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){if(auto* e=safe.getComponent()){auto f=fc.getResult();e->chooser.reset();if(f==juce::File{}){e->focusAfterDialog();return;}rememberDirectory("editorOpenDirectory",f);e->runJob([f]{JobResult r;auto bundle=lsfx::instrument::openLibraryProject(f);r.project=std::move(bundle.draft);r.programs=std::move(bundle.programs);r.activeAddress=bundle.activeAddress;r.file=f;r.message="Instrument project opened";return r;},[e](JobResult&& r){e->p()=std::move(*r.project);e->draft.programs=std::move(*r.programs);e->bankIndex=e->programIndex=0;e->draft.activeProgram=r.activeAddress?r.activeAddress:lsfx::instrument::matchingProgram(e->draft.programs,e->p(),{0,0});if(e->draft.activeProgram){e->bankIndex=e->draft.activeProgram->first;e->programIndex=e->draft.activeProgram->second;}e->draft.savedFile=r.file;e->draft.dirty=false;e->undo.clear();e->redo.clear();e->clipboard.reset();e->sampleIndex=e->zoneIndex=e->column=0;e->syncSample();e->name.setText(lsfx::instrument::js(e->p().name),false);e->updateAll();e->refreshPreview();e->notify(r.message+", "+juce::String(int(e->draft.programs.size()))+" saved programs");},"Opening instrument project");}});}
     void save(bool as){if(busy||chooser)return;if(!as&&draft.savedFile!=juce::File{}){saveTo(draft.savedFile,true);return;}chooser=std::make_unique<juce::FileChooser>("Save instrument project",recalledDirectory("editorSaveDirectory",directory()).getChildFile(filename()+".lsfx-instrument"),"*.lsfx-instrument",true,false,this);juce::Component::SafePointer<InstrumentEditorPanel> safe(this);chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){if(auto* e=safe.getComponent()){auto f=fc.getResult();e->chooser.reset();if(f==juce::File{}){e->focusAfterDialog();return;}rememberDirectory("editorSaveDirectory",f);e->saveTo(f.withFileExtension("lsfx-instrument"),false);}});}
     void saveTo(const juce::File& file,bool replace){auto copy=p();auto programs=draft.programs;auto active=draft.activeProgram.value_or(address());runJob([copy=std::move(copy),programs=std::move(programs),file,replace,active]{lsfx::instrument::saveProject(copy,file,replace,programs,false,active);JobResult r;r.file=file;r.message="Instrument project saved";return r;},[this](JobResult&& r){draft.savedFile=r.file;draft.dirty=false;notify(r.message);},"Compressing instrument project");}
-    void requestExport(bool sf2){
+    void chooseExportDepth(){
+        if(busy||chooser||confirmAction||exportDepthMenuOpen||page!=5)return;
+        exportReturnPending=false;exportIsSF2=true;focus(exportButton);
+        exportDepthMenuOpen=true;
+        juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
+        showSoundFontDepthMenu(exportButton,[safe](int id){if(auto* e=safe.getComponent()){
+            e->exportDepthMenuOpen=false;
+            if(e->page!=5||!e->isShowing())return;
+            if(id!=1&&id!=2){e->returnFromExport();return;}
+            e->focus(e->exportButton);
+            e->requestExport(true,id==1);
+        }});
+    }
+    void requestExport(bool sf2,bool highResolution=true){
         if(busy||chooser)return;
         if(sf2&&draft.programs.empty()){notify("Save at least one program in F6 first");return;}
         if(!sf2&&p().zones.empty()){notify("The current instrument has no zones");return;}
         const bool conversion=sf2?std::any_of(draft.programs.begin(),draft.programs.end(),[](const auto& item){return item.second.format==Format::sfz;}):p().format==Format::sf2;
-        if(conversion)askConfirm(sf2?"Convert SFZ programs to SF2 using the main export converter? Unsupported articulations, regions and modulation may be approximated or omitted. Project stays unchanged":"Convert current SF2 instrument to SFZ? Native generators, envelopes and MIDI modulators may be approximated or omitted. Project stays unchanged",[this,sf2]{exportFile(sf2);});
-        else exportFile(sf2);
+        if(conversion)askConfirm(sf2?"Convert SFZ programs to SF2 using the main export converter? Unsupported articulations, regions and modulation may be approximated or omitted. Project stays unchanged":"Convert current SF2 instrument to SFZ? Native generators, envelopes and MIDI modulators may be approximated or omitted. Project stays unchanged",[this,sf2,highResolution]{exportFile(sf2,highResolution);});
+        else exportFile(sf2,highResolution);
     }
-    void exportFile(bool sf2){
+    void exportFile(bool sf2,bool highResolution){
         if(busy||chooser)return;const auto ext=sf2?".sf2":".sfz";exportIsSF2=sf2;
         exportReturnPending=false;
-        chooser=std::make_unique<juce::FileChooser>(sf2?"Export saved SF2 library":"Export current instrument as SFZ",recalledDirectory(sf2?"editorExportSF2Directory":"editorExportSFZDirectory",directory()).getChildFile(filename()+ext),juce::String("*")+ext,true,false,this);
+        chooser=std::make_unique<juce::FileChooser>(sf2?(highResolution?"Export saved SF2 library (24 bit)":"Export saved SF2 library (16 bit)"):"Export current instrument as SFZ",recalledDirectory(sf2?"editorExportSF2Directory":"editorExportSFZDirectory",directory()).getChildFile(filename()+ext),juce::String("*")+ext,true,false,this);
         juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
         const int flags=juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|(sf2?juce::FileBrowserComponent::warnAboutOverwriting:0);
-        chooser->launchAsync(flags,[safe,sf2](const juce::FileChooser& fc){
+        chooser->launchAsync(flags,[safe,sf2,highResolution](const juce::FileChooser& fc){
             const auto file=fc.getResult();
-            juce::MessageManager::callAsync([safe,sf2,file]{if(auto* e=safe.getComponent()){
+            juce::MessageManager::callAsync([safe,sf2,file,highResolution]{if(auto* e=safe.getComponent()){
                 e->chooser.reset();if(file==juce::File{}){e->returnFromExport();return;}
                 if(sf2&&!file.hasFileExtension("sf2")){e->returnFromExport("Please choose a filename ending in .sf2. Nothing was exported.");return;}
                 const auto f=sf2?file:file.withFileExtension("sfz");const bool replaceConfirmedSF2=sf2&&f.existsAsFile();auto copy=e->p();auto programs=e->draft.programs;
                 rememberDirectory(sf2?"editorExportSF2Directory":"editorExportSFZDirectory",f);
-                e->runJob([copy=std::move(copy),programs=std::move(programs),f,replaceConfirmedSF2,sf2]{JobResult r;
-                    if(sf2){lsfx::sfzexport::Report report;r.file=lsfx::instrument::exportLibrary(copy,programs,f,replaceConfirmedSF2,&report);r.message="Exported "+juce::String(int(programs.size()))+" programs: "+r.file.getFileName();if(report.skipped)r.message+=", "+juce::String(int(report.skipped))+" regions omitted";int n=0;for(const auto& w:report.warnings){if(n++>=5)break;r.message+=". "+lsfx::instrument::js(w);}if(report.warnings.size()>5)r.message+=". More conversion limitations";}
+                e->runJob([copy=std::move(copy),programs=std::move(programs),f,replaceConfirmedSF2,sf2,highResolution]{JobResult r;
+                    if(sf2){lsfx::sfzexport::Report report;r.file=lsfx::instrument::exportLibrary(copy,programs,f,replaceConfirmedSF2,&report,highResolution);r.message="Exported "+juce::String(int(programs.size()))+" programs, "+juce::String(report.bits)+" bit: "+r.file.getFileName();r.message+=". Selected PCM frames "+juce::String(juce::int64(report.selectedFrames))+", stored frames including guards "+juce::String(juce::int64(report.storedFrames));if(report.skipped)r.message+=", "+juce::String(int(report.skipped))+" regions omitted";int n=0;for(const auto& w:report.warnings){if(n++>=5)break;r.message+=". "+lsfx::instrument::js(w);}if(report.warnings.size()>5)r.message+=". More conversion limitations";r.exportReport="Destination: "+r.file.getFullPathName()+"\nOutput bytes: "+juce::String(r.file.getSize())+"; bits: "+juce::String(report.bits)+"\nSource sample file bytes: "+juce::String(juce::int64(report.sourceBytes))+". Input bit depths:";for(int bits:report.inputDepths)r.exportReport+=" "+juce::String(bits);r.exportReport+="\nFull referenced channel frames (per region): "+juce::String(juce::int64(report.referencedFrames))+"; selected frames: "+juce::String(juce::int64(report.selectedFrames))+"; stored audio frames excluding guards: "+juce::String(juce::int64(report.storedFrames-report.guardFrames))+".\n";for(const auto& w:report.warnings)r.exportReport+=lsfx::instrument::js(w)+"\n";}
                     else{r.file=lsfx::instrument::exportInstrument(copy,f);r.message="Exported current instrument: "+r.file.getFileName();}
                     return r;},[](JobResult&&){},sf2?"Exporting saved programs":"Exporting current instrument",true);
             }});

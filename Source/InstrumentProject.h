@@ -381,11 +381,11 @@ inline Path exportSFZ(const Project& p,const Path& directory) {
 // deliberately excluded, even when it has uncommitted changes.
 inline PackedLibrary exportPool(const Project& work,const Library& programs){Project empty;empty.format=work.format;empty.name=work.name;require(!programs.empty(),"No saved programs");return packLibrary(empty,programs);}
 template<class DecodeSample>
-inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample,sfzexport::Report* result=nullptr){
+inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample,sfzexport::Report* result=nullptr,bool highResolution=true){
     const auto packed=exportPool(work,programs);std::vector<sfzexport::Region> all;std::vector<sfzexport::ProgramSpan> spans;size_t i=1;
     for(const auto& item:programs){auto q=remapProgram(item.second,packed.pool,packed.refs.at(i++));auto rr=regions(q);spans.push_back({item.first.first,item.first.second,q.name,all.size(),rr.size()});all.insert(all.end(),std::make_move_iterator(rr.begin()),std::make_move_iterator(rr.end()));}
     std::map<Path,size_t> indices;for(size_t n=0;n<packed.pool.samples.size();++n)indices.emplace(std::filesystem::u8path(sampleFilename(n,packed.pool.samples[n])),n);
-    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,nullptr,spans);require(report.regions+report.skipped==all.size(),"Library export lost zones");if(result)*result=std::move(report);else require(report.skipped==0,"Library export would omit zones");
+    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,nullptr,spans,false,highResolution);require(report.regions+report.skipped==all.size(),"Library export lost zones");if(result)*result=std::move(report);else require(report.skipped==0,"Library export would omit zones");
 }
 inline Path exportSFZLibrary(const Project& work,const Library& programs,const Path& dir){
     require(work.format==Format::sfz,"Project is not SFZ");const auto packed=exportPool(work,programs);require(std::filesystem::create_directory(dir),"SFZ destination folder already exists; choose a new name");

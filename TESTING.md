@@ -1,3 +1,15 @@
+# TEST55 — Shared export resolution menu
+
+- Manual Windows/NVDA: Alt+E and the Export SoundFont button open the same menu as Enter/Space on F6 Export SF2 library. Check that 24 bit is initially selected and announced, Down selects 16 bit, Up returns to 24 bit, and Enter opens the correct Save dialog (after the existing conversion confirmation if applicable). Escape dismisses without saving and restores focus to the export button. Check repeated open/cancel, mouse selection, native overwrite confirmation, Save cancellation, success and failure focus, and verify 24-bit exports have sm24 and 16-bit exports do not. Alt+Shift+E no longer exports directly. F6 individual SFZ export is unchanged.
+- Local C++17 portable SoundFontExportTest, SfzSoundFontExportTest and InstrumentProjectTest rebuilt and passed, including PCM24/PCM16 roundtrip, missing sample handling and 105-kit regression. UI compilation and Windows/NVDA interaction require GitHub/Windows verification. No audio or export-engine changes in TEST55.
+
+# TEST54 — Native 24-bit SoundFont
+
+- Portable regression tests cover exact 24-bit PCM, odd sm24 lengths, low-byte-sensitive deduplication, editable WAV import and SF2 export at both depths, mixed sources, partial sample recovery and large 105-kit assembly.
+- Actual 16-bit SynrhdrumMagnetixx bank re-exported as PCM24 with 105 distinct names and 4,937 sample headers; upper 16 bits unchanged and lower eight zero. This does not restore original WAV precision.
+- FluidSynth 2.4.4 synthetic tone: symmetric +/-700 cents and asymmetric -300/+700 cents within about 1 cent at tested wheel positions; approximate velocity curve tested at five velocities for amp_veltrack=60 against theoretical target, not actual sfizz.
+- Manual Windows/NVDA: test the TEST55 depth menu, native 24-bit preview and save/reopen, Ctrl+C and Ctrl+Shift+C reports, focus and overwrite confirmation. Compare real SFZ and exported SF2, including choke behavior. Windows and NVDA not tested locally.
+
 # TEST53 — Large SFZ map export
 
 - Local portable SFZ export, native SF2 export and InstrumentProject regression tests passed. New fixture: 105 external SFZ kits, 64 stereo regions per kit, four unavailable regions. TEST52 fails with `SF2 16-bit table index limit exceeded`; TEST53 exports all 105 original addresses, with 40,507 igen records including terminal and only 696 shared PCM bytes in this deliberately repetitive synthetic fixture. Expanded global/local generators equal the explicit version, apart from omitted exact defaults.

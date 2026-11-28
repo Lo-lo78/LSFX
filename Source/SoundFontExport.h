@@ -1,9 +1,12 @@
 #pragma once
-// Selective, lossless PCM16 SF2 assembly. No engine or plug-in state is exported.
+// Selective PCM16/PCM24 SF2 assembly. No engine or plug-in state is exported.
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cmath>
+#include <chrono>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -31,6 +34,7 @@ inline void tag(Bytes& b,const char* s) {b.insert(b.end(),s,s+4);}
 inline Bytes record(size_t n,const char* name) {Bytes b(n);for(size_t i=0;i<20&&name[i];++i)b[i]=uint8_t(name[i]);return b;}
 inline uint32_t size32(U64 n) {require(n<=0xffffffffULL,"SF2 RIFF size limit exceeded");return uint32_t(n);}
 inline uint16_t index16(size_t n) {require(n<=65535,"SF2 16-bit table index limit exceeded");return uint16_t(n);}
+inline int32_t pcm24(double v){return int32_t(std::round(std::clamp(v*8388608.0,-8388608.0,8388607.0)));}
 inline void checkCancel(const std::atomic<bool>* c) {if(c&&c->load())throw std::runtime_error("Export cancelled");}
 // fromSfz survives the replacement of the original path with a temporary SF2.
 struct Entry { Path path; int sourceBank,sourceProgram,bank,program; bool fromSfz=false; };
@@ -50,17 +54,23 @@ inline std::string allocateSourceLabel(const Path& path,std::set<std::string>& u
     }
     return label;
 }
+inline std::string compactPresetName(std::string original){original=asciiName(original);if(original.empty())original="Preset";if(original.size()<=19)return original;return namePrefix(original,13)+"~"+original.substr(original.size()-5);}
 inline std::string taggedPresetName(const Bytes& r,const std::string& label) {
     std::string original;for(size_t i=0;i<20&&r.at(i);++i)original+=char(r[i]);
     original=asciiName(original);if(original.empty())original="Preset";
     // Leave room for a terminator. The source suffix is never truncated.
     require(!label.empty()&&label.size()<=8,"Invalid source label");
-    return namePrefix(original,19-1-label.size())+" "+label;
+    if(original.size()+1+label.size()<=19)return original+" "+label;
+    return compactPresetName(original);
 }
-struct Result {size_t presets=0,instruments=0,samples=0,sources=0;U64 bytes=0;};
+inline std::string uniquePresetName(std::string name,int bank,int program,std::set<std::string>& used){
+    if(used.insert(nameKey(name)).second)return name;auto base=name;
+    for(size_t n=1;;++n){auto suffix="~"+std::to_string(bank)+"-"+std::to_string(program)+(n==1?std::string{}:"-"+std::to_string(n));require(suffix.size()<19,"Cannot allocate unique preset name");name=namePrefix(base,19-suffix.size())+suffix;if(used.insert(nameKey(name)).second)return name;}
+}
+struct Result {size_t presets=0,instruments=0,samples=0,sources=0;U64 bytes=0,logicalFrames=0,storedFrames=0,guardFrames=0;int bits=24;};
 struct Chunk {U64 pos=0,size=0;};
 struct Source {
-    Path path; std::ifstream file; U64 fileSize=0; Chunk pcm;
+    Path path; std::ifstream file; U64 fileSize=0; Chunk pcm,low;
     Bytes ph,pb,pm,pg,ih,ib,im,ig,sh;
     std::string name,author,copyright;
     std::map<std::pair<int,int>,size_t> presets;
@@ -75,16 +85,18 @@ struct Source {
                 if(kind=="INFO"&&name=="ifil") {require(a.size==4,"Invalid SF2 version chunk");auto v=read(a.pos,4);require(u16(v,0)==2,"Only SoundFont 2 sources are supported");version=true;}
                 if(kind=="INFO"&&(name=="INAM"||name=="IENG"||name=="ICOP")) {auto bytes=read(a.pos,size_t(std::min<U64>(a.size,256)));std::string value;for(auto ch:bytes){if(!ch)break;value+=ch>=32&&ch<127?char(ch):' ';}if(name=="INAM")this->name=value;else if(name=="IENG")author=value;else copyright=value;}
                 if(kind=="sdta"&&name=="smpl") {require(!pcm.pos,"Duplicate sample chunk");pcm=a;}
-                if(kind=="sdta"&&name=="sm24") throw std::runtime_error("24-bit SF2 source not yet supported; export stopped without reducing quality");
+                if(kind=="sdta"&&name=="sm24") {require(!low.pos,"Duplicate sm24 chunk");low=a;}
                 if(kind=="pdta")require(tables.emplace(name,a).second,"Duplicate SF2 table");
             });
         });
         require(version&&pcm.pos&&pcm.size%2==0,"Invalid SF2 sample data");
+        if(low.pos)require(low.size==pcm.size/2||low.size==(pcm.size/2+(pcm.size/2&1)),"Invalid SF2 sm24 size");
         auto load=[&](const char* n,size_t width){auto i=tables.find(n);require(i!=tables.end(),"Missing SF2 table");auto a=i->second;require(a.size>=width&&a.size%width==0&&a.size/width<=65536,"Invalid SF2 table size");return read(a.pos,size_t(a.size));};
         ph=load("phdr",38);pb=load("pbag",4);pm=load("pmod",10);pg=load("pgen",4);ih=load("inst",22);ib=load("ibag",4);im=load("imod",10);ig=load("igen",4);sh=load("shdr",46);
         for(size_t i=0;i+1<ph.size()/38;++i)require(presets.emplace(std::make_pair(u16(ph,i*38+22),u16(ph,i*38+20)),i).second,"Duplicate source preset address");
     }
     Bytes read(U64 pos,size_t n) {require(pos<=fileSize&&U64(n)<=fileSize-pos,"Truncated SF2 chunk");Bytes b(n);file.clear();file.seekg(std::streamoff(pos));if(n)file.read(reinterpret_cast<char*>(b.data()),std::streamsize(n));require(bool(file),"Cannot read source SF2");return b;}
+    Bytes readLow(U64 start,size_t n) {require(start<=pcm.size/2&&n<=pcm.size/2-start,"Invalid low byte range");return low.pos?read(low.pos+start,n):Bytes(n);}
     static std::string str(const Bytes& b,size_t p) {require(p+4<=b.size(),"Invalid RIFF tag");return std::string(b.begin()+p,b.begin()+p+4);}
     template<class F> void walk(U64 pos,U64 end,F f) {while(pos<end) {require(end-pos>=8,"Truncated RIFF chunk header");auto h=read(pos,8);U64 n=u32(h,4);require(n+(n&1)<=end-pos-8,"Invalid RIFF chunk length");f(str(h,0),Chunk{pos+8,n});pos+=8+n+(n&1);}}
 };
@@ -94,9 +106,10 @@ class Builder {
     std::map<Path,std::string> sourceLabels;
     Bytes ph,pb,pm,pg,ih,ib,im,ig,sh;
     std::vector<SampleCopy> copies;
-    U64 sampleCount=0;
+    U64 sampleCount=0,logicalFrames=0;
+    bool highResolution;
+    std::set<std::string> usedPresetNames;
     std::map<std::pair<U64,U64>,std::vector<size_t>> pcmCache;
-    std::set<Path> convertedSources;
     const std::atomic<bool>* cancel;
     std::atomic<int>* progress;
     Source& get(const Path& p) {auto it=sources.find(p);if(it==sources.end())it=sources.emplace(p,std::make_unique<Source>(p)).first;return *it->second;}
@@ -109,13 +122,13 @@ class Builder {
         for(size_t i=0;i<gens.size();i+=4) {auto op=u16(gens,i);auto raw=u16(gens,i+2);for(size_t k=0;k<ops.size();++k)if(op==ops[k])v[k]=raw<32768?raw:int64_t(raw)-65536;}
     }
     // Keep distinct sample headers (root, loop, stereo link, name), but reuse
-    // byte-identical PCM in converted SFZ sources. Hash collisions are checked
+    // byte-identical PCM across native and converted sources. Hash collisions are checked
     // by exact comparison before sharing. Bounded buffers, no full-bank RAM.
     U64 allocatePcm(Source& s,U64 start,U64 count) {
-        std::pair<U64,U64> key{};const bool dedup=convertedSources.count(s.path)!=0;
-        if(dedup){U64 hash=14695981039346656037ULL;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);auto bytes=s.read(s.pcm.pos+2*(start+off),size_t(2*n));for(auto v:bytes){hash^=v;hash*=1099511628211ULL;}off+=n;}key={count,hash};
-            auto it=pcmCache.find(key);if(it!=pcmCache.end())for(auto index:it->second){const auto& candidate=copies.at(index);bool same=true;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);if(s.read(s.pcm.pos+2*(start+off),size_t(2*n))!=candidate.source->read(candidate.source->pcm.pos+2*(candidate.start+off),size_t(2*n))){same=false;break;}off+=n;}if(same)return candidate.destination;}}
-        require(count<=0x7fffffffULL&&sampleCount+count+46<=0x7fffffffULL,"SF2 sample data exceeds RIFF limit");const auto dest=sampleCount;sampleCount+=count+46;if(dedup)pcmCache[key].push_back(copies.size());copies.push_back({&s,start,count,dest});return dest;
+        logicalFrames+=count;std::pair<U64,U64> key{};const bool dedup=true;
+        if(dedup){U64 hash=14695981039346656037ULL;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);auto bytes=s.read(s.pcm.pos+2*(start+off),size_t(2*n));for(auto v:bytes){hash^=v;hash*=1099511628211ULL;}for(auto v:s.readLow(start+off,size_t(n))){hash^=v;hash*=1099511628211ULL;}off+=n;}key={count,hash};
+            auto it=pcmCache.find(key);if(it!=pcmCache.end())for(auto index:it->second){const auto& candidate=copies.at(index);bool same=true;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);if(s.read(s.pcm.pos+2*(start+off),size_t(2*n))!=candidate.source->read(candidate.source->pcm.pos+2*(candidate.start+off),size_t(2*n))||(s.readLow(start+off,size_t(n))!=candidate.source->readLow(candidate.start+off,size_t(n)))){same=false;break;}off+=n;}if(same)return candidate.destination;}}
+        require(count<=0x7fffffffULL&&sampleCount+count+46<=0x7fffffffULL,"SF2 sample data exceeds RIFF limit");const auto dest=sampleCount;sampleCount+=count+46;require(sampleCount*(highResolution?3:2)<0xffffffffULL,"SF2 audio exceeds RIFF size limit");if(dedup)pcmCache[key].push_back(copies.size());copies.push_back({&s,start,count,dest});return dest;
     }
     uint16_t sample(Source& s,size_t id) {
         if(auto it=s.samples.find(id);it!=s.samples.end())return it->second;
@@ -158,8 +171,9 @@ class Builder {
         });return out;
     }
     void preset(const Entry& e) {
-        if(e.fromSfz)convertedSources.insert(e.path);auto& s=get(e.path);auto it=s.presets.find({e.sourceBank,e.sourceProgram});require(it!=s.presets.end(),"Source preset no longer exists");size_t id=it->second;auto r=slice(s.ph,id*38,38);auto a=u16(r,24),b=u16(s.ph,(id+1)*38+24);
+        auto& s=get(e.path);auto it=s.presets.find({e.sourceBank,e.sourceProgram});require(it!=s.presets.end(),"Source preset no longer exists");size_t id=it->second;auto r=slice(s.ph,id*38,38);auto a=u16(r,24),b=u16(s.ph,(id+1)*38+24);
         auto name=taggedPresetName(r,e.fromSfz?"SFZ":sourceLabels.at(e.path));
+        name=uniquePresetName(name,e.bank,e.program,usedPresetNames);
         std::fill_n(r.begin(),20,uint8_t(0));std::copy(name.begin(),name.end(),r.begin());
         put16(r,20,uint16_t(e.program));put16(r,22,uint16_t(e.bank));put16(r,24,index16(pb.size()/4));append(ph,r);
         zones(s.pb,s.pg,s.pm,a,b,pb,pg,pm,[&](Bytes& g,bool){for(size_t k=0;k<g.size();k+=4)if(u16(g,k)==41)put16(g,k+2,instrument(s,u16(g,k+2)));});
@@ -168,7 +182,7 @@ class Builder {
     static Bytes text(const std::string& s) {Bytes b(s.begin(),s.end());b.push_back(0);if(b.size()&1)b.push_back(0);return b;}
     static void write(std::ostream& f,const Bytes& b) {if(!b.empty())f.write(reinterpret_cast<const char*>(b.data()),std::streamsize(b.size()));require(bool(f),"Cannot write SF2 (check free disk space)");}
 public:
-    Builder(const std::atomic<bool>* c,std::atomic<int>* p):cancel(c),progress(p){}
+    Builder(const std::atomic<bool>* c,std::atomic<int>* p,bool high=true):highResolution(high),cancel(c),progress(p){}
     Result run(std::vector<Entry> entries,const Path& output) {
         require(!entries.empty(),"The map is empty");std::sort(entries.begin(),entries.end(),[](auto& a,auto& b){return std::tie(a.bank,a.program)<std::tie(b.bank,b.program);});
         std::set<std::string> usedLabels{"sfz"};
@@ -177,20 +191,21 @@ public:
         std::set<std::pair<int,int>> addresses;
         for(size_t i=0;i<entries.size();++i) {checkCancel(cancel);auto& e=entries[i];require(e.bank>=0&&e.bank<=128&&e.program>=0&&e.program<=127,"Bank outside standard SF2 range 0-128");require(addresses.emplace(e.bank,e.program).second,"Duplicate destination address");try{preset(e);}catch(const std::exception& ex){throw std::runtime_error("Bank "+std::to_string(e.bank)+", Program "+std::to_string(e.program)+": "+ex.what());}if(progress)progress->store(int(30*(i+1)/entries.size()));}
         index16(ih.size()/22);index16(sh.size()/46);
-        Result result{entries.size(),ih.size()/22,sh.size()/46,sources.size(),0};
+        Result result{entries.size(),ih.size()/22,sh.size()/46,sources.size(),0,logicalFrames,sampleCount,U64(copies.size())*46,highResolution?24:16};
         auto p=record(38,"EOP");put16(p,24,index16(pb.size()/4));append(ph,p);auto i=record(22,"EOI");put16(i,20,index16(ib.size()/4));append(ih,i);append(sh,record(46,"EOS"));
         add16(pb,index16(pg.size()/4));add16(pb,index16(pm.size()/10));add16(ib,index16(ig.size()/4));add16(ib,index16(im.size()/10));pg.resize(pg.size()+4);ig.resize(ig.size()+4);pm.resize(pm.size()+10);im.resize(im.size()+10);
-        Bytes info;tag(info,"INFO");Bytes version;add16(version,2);add16(version,1);append(info,chunk("ifil",version));append(info,chunk("isng",text("EMU8000")));append(info,chunk("INAM",text("LSFX exported SoundFont")));append(info,chunk("ISFT",text("LSFX")));std::string comment="Assembled from selected user sources. Original source licenses apply.";
+        Bytes info;tag(info,"INFO");Bytes version;add16(version,2);add16(version,highResolution?4:1);append(info,chunk("ifil",version));append(info,chunk("isng",text("EMU8000")));append(info,chunk("INAM",text("LSFX exported SoundFont")));append(info,chunk("ISFT",text("LSFX")));std::string comment="Assembled from selected user sources. Original source licenses apply.";
         for(auto& item:sources) {auto& src=*item.second;auto label=sourceLabels.find(item.first);auto line="\n"+(label==sourceLabels.end()?std::string("SFZ"):label->second)+": "+src.name+"; "+src.author+"; "+src.copyright;if(comment.size()+line.size()<65000)comment+=line;}
         append(info,chunk("ICMT",text(comment)));info=chunk("LIST",info);
         Bytes pd;tag(pd,"pdta");append(pd,chunk("phdr",ph));append(pd,chunk("pbag",pb));append(pd,chunk("pmod",pm));append(pd,chunk("pgen",pg));append(pd,chunk("inst",ih));append(pd,chunk("ibag",ib));append(pd,chunk("imod",im));append(pd,chunk("igen",ig));append(pd,chunk("shdr",sh));pd=chunk("LIST",pd);
-        U64 pcmBytes=sampleCount*2,sdtaBytes=12+pcmBytes;Bytes header;tag(header,"RIFF");add32(header,size32(4+info.size()+8+sdtaBytes+pd.size()));tag(header,"sfbk");append(header,info);tag(header,"LIST");add32(header,size32(sdtaBytes));tag(header,"sdta");tag(header,"smpl");add32(header,size32(pcmBytes));
+        U64 pcmBytes=sampleCount*2,lowBytes=highResolution?sampleCount:0,lowChunk=highResolution?8+lowBytes+(lowBytes&1):0,sdtaBytes=12+pcmBytes+lowChunk;Bytes header;tag(header,"RIFF");add32(header,size32(4+info.size()+8+sdtaBytes+pd.size()));tag(header,"sfbk");append(header,info);tag(header,"LIST");add32(header,size32(sdtaBytes));tag(header,"sdta");tag(header,"smpl");add32(header,size32(pcmBytes));
         // Caller supplies a temporary file; never truncate a source file.
         for(auto& e:entries) {std::error_code ec;require(!std::filesystem::equivalent(output,e.path,ec),"Cannot overwrite a source SF2");}
         std::ofstream f(output,std::ios::binary|std::ios::trunc);require(bool(f),"Cannot create temporary SF2");write(f,header);U64 done=0;Bytes guard(92);
-        for(auto& c:copies){U64 offset=0;while(offset<c.count){checkCancel(cancel);auto n=std::min<U64>(32768,c.count-offset);write(f,c.source->read(c.source->pcm.pos+2*(c.start+offset),size_t(2*n)));offset+=n;done+=n;if(progress)progress->store(30+int(69*done/sampleCount));}write(f,guard);done+=46;}
-        checkCancel(cancel);write(f,pd);f.flush();require(bool(f),"Cannot flush SF2");f.close();require(bool(f),"Cannot close SF2");result.bytes=header.size()+pcmBytes+pd.size();if(progress)progress->store(100);return result;
+        for(auto& c:copies){U64 offset=0;while(offset<c.count){checkCancel(cancel);auto n=std::min<U64>(32768,c.count-offset);auto block=c.source->read(c.source->pcm.pos+2*(c.start+offset),size_t(2*n));if(!highResolution&&c.source->low.pos){auto low=c.source->readLow(c.start+offset,size_t(n));for(size_t i=0;i<n;++i){auto raw=u16(block,i*2);int q=raw<32768?int(raw):int(raw)-65536;if(low[i]>=128&&q<32767)++q;put16(block,i*2,uint16_t(q));}}write(f,block);offset+=n;done+=n;if(progress)progress->store(30+int(69*done/sampleCount));}write(f,guard);done+=46;}
+        if(highResolution){Bytes h;tag(h,"sm24");add32(h,size32(lowBytes+(lowBytes&1)));write(f,h);for(auto& c:copies){for(U64 off=0;off<c.count;){checkCancel(cancel);auto n=std::min<U64>(32768,c.count-off);write(f,c.source->readLow(c.start+off,size_t(n)));off+=n;}write(f,Bytes(46));}if(lowBytes&1)write(f,Bytes(1));}
+        checkCancel(cancel);write(f,pd);f.flush();require(bool(f),"Cannot flush SF2");f.close();require(bool(f),"Cannot close SF2");result.bytes=header.size()+pcmBytes+lowChunk+pd.size();if(progress)progress->store(100);return result;
     }
 };
-inline Result exportFile(std::vector<Entry> entries,const Path& temporary,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr) {return Builder(cancel,progress).run(std::move(entries),temporary);}
+inline Result exportFile(std::vector<Entry> entries,const Path& temporary,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,bool highResolution=true) {return Builder(cancel,progress,highResolution).run(std::move(entries),temporary);}
 }
