@@ -1,3 +1,8 @@
+# TEST56 — Direct projects and large libraries
+
+- Local portable C++17 tests passed: SoundFontExportTest (capacity error simulated, actual split files and address checks, unsplittable program diagnostic), InstrumentProjectTest (5,000 zones per program, 35,000 committed zones, shared audio), SfzSoundFontExportTest (105-kit regression and missing regions); PCM24/PCM16 regression passed.
+- Added mixed-project direct playback/catalog/state restoration checks to HybridProcessorSmoke; not run locally (JUCE/FluidSynth development environment unavailable). On Windows, test Alt+O and browser opening both project and linked preset; program changes between SF2 and SFZ, per-note outputs, reopening host state, missing project handling, source files unchanged, editor entry and focus. Test split prompt, cancellation, relocation of split directory and reopening linked map, and Library information copy. Test actual archives above 4 GiB separately; not verified locally.
+
 # TEST55 — Shared export resolution menu
 
 - Manual Windows/NVDA: Alt+E and the Export SoundFont button open the same menu as Enter/Space on F6 Export SF2 library. Check that 24 bit is initially selected and announced, Down selects 16 bit, Up returns to 24 bit, and Enter opens the correct Save dialog (after the existing conversion confirmation if applicable). Escape dismisses without saving and restores focus to the export button. Check repeated open/cancel, mouse selection, native overwrite confirmation, Save cancellation, success and failure focus, and verify 24-bit exports have sm24 and 16-bit exports do not. Alt+Shift+E no longer exports directly. F6 individual SFZ export is unchanged.

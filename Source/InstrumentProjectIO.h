@@ -15,7 +15,7 @@ inline std::shared_ptr<Blob> readBlob(juce::InputStream& in,juce::int64 size,siz
 }
 inline std::unique_ptr<juce::AudioFormatReader> readerFor(juce::AudioFormatManager& formats,const Blob& b) {
     std::unique_ptr<juce::AudioFormatReader> r(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b.data(),b.size(),false)));
-    require(r&&r->numChannels>=1&&r->numChannels<=2&&r->lengthInSamples>0&&r->lengthInSamples<=100000000&&r->sampleRate>=400&&r->sampleRate<=384000,"Unsupported or invalid mono/stereo audio sample");return r;
+    require(r&&r->numChannels>=1&&r->numChannels<=2&&r->lengthInSamples>0&&r->lengthInSamples<=((std::numeric_limits<int>::max)()-64)&&r->sampleRate>=400&&r->sampleRate<=384000,"Unsupported or invalid mono/stereo audio sample");return r;
 }
 inline int inferRoot(const juce::AudioFormatReader& reader,const juce::String& name) {
     auto meta=reader.metadataValues.getValue("MidiUnityNote",{});
@@ -31,7 +31,7 @@ inline Sample importSample(juce::AudioFormatManager& formats,const juce::File& f
     auto ext=ss(f.getFileExtension().substring(1).toLowerCase());if(externalSFZ&&!extensionOK(ext))throw sfzexport::SampleUnavailable("Unsupported SFZ sample file format");require(extensionOK(ext),"Only WAV, AIFF and FLAC samples are supported");
     auto stream=f.createInputStream();if(externalSFZ&&!stream)throw sfzexport::SampleUnavailable("Cannot open SFZ sample");require(bool(stream),"Cannot open sample");if(externalSFZ&&f.getSize()<=0)throw sfzexport::SampleUnavailable("Empty SFZ sample file");require(f.getSize()>0&&uint64_t(f.getSize())<=maxSampleBytes,"Sample file exceeds supported single-file size");std::shared_ptr<Blob> b;try{b=readBlob(*stream,f.getSize(),maxSampleBytes);}catch(const std::runtime_error&){if(externalSFZ)throw sfzexport::SampleUnavailable("Cannot read SFZ sample");throw;}
     std::unique_ptr<juce::AudioFormatReader> reader;
-    if(externalSFZ){reader.reset(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b->data(),b->size(),false)));if(!reader||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->sampleRate<400||reader->sampleRate>384000)throw sfzexport::SampleUnavailable("Cannot decode SFZ sample or unsupported audio format");require(reader->lengthInSamples<=100000000,"SFZ sample exceeds supported frame limit");}else reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
+    if(externalSFZ){reader.reset(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b->data(),b->size(),false)));if(!reader||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->sampleRate<400||reader->sampleRate>384000)throw sfzexport::SampleUnavailable("Cannot decode SFZ sample or unsupported audio format");require(reader->lengthInSamples<=((std::numeric_limits<int>::max)()-64),"SFZ sample exceeds supported frame limit");}else reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
 }
 inline SourceImport importLoadedSource(const juce::File& file,int bank,int program) {
     if(file.hasFileExtension("sf2"))return importSF2Program(pathOf(file),bank,program);
@@ -71,11 +71,11 @@ inline void saveProject(const Project& p,const juce::File& target,bool replaceKn
     for(const auto& s:pool.samples){auto* node=samples->createNewChildElement("Sample");node->setAttribute("name",js(s.name));node->setAttribute("extension",js(s.extension));node->setAttribute("root",s.root);node->setAttribute("bytes",juce::String(juce::int64(s.bytes->size())));node->setAttribute("hash",js(hashText(s.hash)));}
     writeProgramXml(*xml.createNewChildElement("Draft"),p,packed.refs[0]);auto* table=xml.createNewChildElement("Programs");size_t i=1;
     for(const auto& item:programs){auto* n=table->createNewChildElement("Program");n->setAttribute("bank",item.first.first);n->setAttribute("program",item.first.second);writeProgramXml(*n,item.second,packed.refs.at(i++));}
-    const auto text=xml.toString();require(text.getNumBytesAsUTF8()<=128*1024*1024,"Project manifest too large");
+    const auto text=xml.toString();require(text.getNumBytesAsUTF8()<=512*1024*1024,"Project manifest too large");
     juce::TemporaryFile temp(target);
     // JUCE's classic ZIP writer has 32-bit offsets. Keep ordinary projects
     // compatible and switch to a lossless sequential container well before 4 GiB.
-    if(forceSequential||pool.bytes()>3ull*1024*1024*1024){
+    if(forceSequential||pool.samples.size()>=60000||pool.bytes()>3ull*1024*1024*1024){
         std::ofstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::trunc);require(bool(out),"Cannot create large project file");
         writeRawProject(out,std::string(text.toRawUTF8(),size_t(text.getNumBytesAsUTF8())),pool);
         out.close();require(bool(out),"Cannot write large instrument project");
@@ -109,10 +109,10 @@ inline ProjectBundle openLibraryProject(const juce::File& f) {
     bool sequential=raw->read(signature,8)==8&&std::memcmp(signature,rawProjectMagic,8)==0;
     std::unique_ptr<juce::ZipFile> zip;std::shared_ptr<Blob> manifest;
     if(sequential){char length[8]{};require(raw->read(length,8)==8,"Truncated large project header");uint64_t n=0;for(int i=0;i<8;++i)n|=uint64_t(uint8_t(length[i]))<<(8*i);
-        require(n>0&&n<=128ull*1024*1024&&n<=uint64_t(raw->getTotalLength()-raw->getPosition()),"Invalid large project manifest");manifest=readBlob(*raw,juce::int64(n),128*1024*1024,false);
+        require(n>0&&n<=512ull*1024*1024&&n<=uint64_t(raw->getTotalLength()-raw->getPosition()),"Invalid large project manifest");manifest=readBlob(*raw,juce::int64(n),512*1024*1024,false);
     }else{raw.reset();zip=std::make_unique<juce::ZipFile>(f);require(zip->getNumEntries()>0&&zip->getNumEntries()<=int(maxSamples+1),"Invalid project archive");
         std::set<std::string> entries;for(int i=0;i<zip->getNumEntries();++i){auto* e=zip->getEntry(i);require(e&&!e->isSymbolicLink&&entries.insert(ss(e->filename)).second,"Duplicate or invalid project archive entry");}
-        manifest=entry(*zip,"project.xml",128*1024*1024);
+        manifest=entry(*zip,"project.xml",512*1024*1024);
     }
     auto xml=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(manifest->data()),int(manifest->size())));
     require(xml&&xml->hasTagName("LSFXInstrument")&&(intAttr(*xml,"version")==1||intAttr(*xml,"version")==2||intAttr(*xml,"version")==3||intAttr(*xml,"version")==4||intAttr(*xml,"version")==5),"Unsupported instrument project version");Project p;p.name=ss(xml->getStringAttribute("name"));auto format=xml->getStringAttribute("format");require(format=="sf2"||format=="sfz","Invalid instrument format");p.format=format=="sf2"?Format::sf2:Format::sfz;
@@ -129,6 +129,28 @@ inline ProjectBundle openLibraryProject(const juce::File& f) {
     packLibrary(out.draft,out.programs);return out;
 }
 inline Project openProject(const juce::File& f){return openLibraryProject(f).draft;}
+inline Library playableProject(ProjectBundle bundle){
+    if(bundle.programs.empty()&&!bundle.draft.zones.empty())bundle.programs.emplace(bundle.activeAddress.value_or(Address{0,0}),compactProgram(bundle.draft));
+    require(!bundle.programs.empty(),"Instrument project has no playable programs");return std::move(bundle.programs);
+}
+// Disk mirror for native sfizz playback. Files are private and shared by every
+// program referencing the same immutable sample; originals never change.
+class ProjectSfzFiles {
+    Path directory;
+public:
+    std::map<Address,Path> definitions;
+    ProjectSfzFiles(const Library& programs){
+        directory=pathOf(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("LSFX-Project-"+juce::Uuid().toString()));
+        require(std::filesystem::create_directory(directory),"Cannot create project playback directory");
+        try{require(std::filesystem::create_directory(directory/"Samples"),"Cannot create project sample directory");std::map<const Blob*,std::string> files;
+            for(const auto& item:programs)if(item.second.format==Format::sfz){const auto& p=item.second;std::vector<std::string> names(p.samples.size());for(const auto& z:p.zones){auto i=size_t(z.sample);if(!names[i].empty())continue;const auto& sample=p.samples[i];auto it=files.find(sample.bytes.get());if(it==files.end()){auto name="Samples/"+sampleFilename(files.size(),sample);writeNew(directory/std::filesystem::u8path(name),sample.bytes->data(),sample.bytes->size());it=files.emplace(sample.bytes.get(),std::move(name)).first;}names[i]=it->second;}auto path=directory/(std::to_string(item.first.first)+"_"+std::to_string(item.first.second)+".sfz");auto text=sfzText(p,&names);writeNew(path,text.data(),text.size());definitions.emplace(item.first,path);}
+        }catch(...){std::error_code ec;std::filesystem::remove_all(directory,ec);throw;}
+    }
+    ~ProjectSfzFiles(){std::error_code ec;std::filesystem::remove_all(directory,ec);}
+    ProjectSfzFiles(const ProjectSfzFiles&)=delete;ProjectSfzFiles& operator=(const ProjectSfzFiles&)=delete;
+};
+inline SourceImport importProjectProgram(const juce::File& file,int bank,int program){auto library=playableProject(openLibraryProject(file));auto it=library.find({bank,program});require(it!=library.end(),"Project program no longer exists");SourceImport result;result.project=std::move(it->second);return result;}
+
 inline juce::File exportInstrument(const Project& p,const juce::File& target) {
     p.validate(true);require(!target.exists(),"Destination exists; choose a new name");
     if(target.hasFileExtension("sfz")){return fileOf(exportSFZ(p,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension()))));}
@@ -140,18 +162,40 @@ inline juce::File exportInstrument(const Project& p,const juce::File& target) {
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.count({0,0})==1,"Generated SoundFont missing program 0");}
     installNew(temp.getFile(),target);return target;
 }
-inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target,bool replaceConfirmedSF2=false,sfzexport::Report* report=nullptr,bool highResolution=true){
+inline juce::File exportLibrary(const Project& work,const Library& library,const juce::File& target,bool replaceConfirmedSF2=false,sfzexport::Report* report=nullptr,bool highResolution=true,const std::atomic<bool>* cancel=nullptr){
     require(!library.empty(),"Save at least one program in F6 before exporting");
     require(!target.exists()||(target.hasFileExtension("sf2")&&replaceConfirmedSF2&&target.existsAsFile()),"Destination exists; choose a new name");
     if(target.hasFileExtension("sfz")){return fileOf(exportSFZLibrary(work,library,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension()))));}
     require(target.hasFileExtension("sf2"),"Invalid SF2 destination");juce::TemporaryFile temp(target);juce::AudioFormatManager formats;formats.registerBasicFormats();
-    {std::fstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open export file");Project label;label.format=Format::sf2;label.name=ss(target.getFileNameWithoutExtension());if(label.name.empty()||label.name.size()>256)label.name="LSFX library";writeSF2Library(label,library,out,[&](const Sample& sample){return decode(formats,sample);},report,highResolution);}
+    {std::fstream out(pathOf(temp.getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open export file");Project label;label.format=Format::sf2;label.name=ss(target.getFileNameWithoutExtension());if(label.name.empty()||label.name.size()>256)label.name="LSFX library";writeSF2Library(label,library,out,[&](const Sample& sample){return decode(formats,sample);},report,highResolution,cancel);}
     {sf2export::Source verified(pathOf(temp.getFile()));require(verified.presets.size()==library.size(),"Export lost programs");for(const auto& item:library)require(verified.presets.count(item.first)==1,"Export lost a program address");}
     // The native save dialog already confirmed the exact SF2 path. Only
     // replace after the complete temporary SoundFont has been validated.
+    sf2export::checkCancel(cancel);
     if(replaceConfirmedSF2)require(temp.overwriteTargetFileWithTemporary(),"Cannot replace SoundFont destination");
     else installNew(temp.getFile(),target);
     return target;
+}
+
+inline juce::String projectLibraryInfo(const Project& draft,const Library& programs){
+    const auto packed=packLibrary(draft,programs);uint64_t frames=0,zones=0,mods=0;std::set<int> banks;size_t sf2=0,sfz=0;juce::AudioFormatManager formats;formats.registerBasicFormats();
+    for(const auto& s:packed.pool.samples){auto r=readerFor(formats,*s.bytes);frames+=uint64_t(r->lengthInSamples)*r->numChannels;}
+    for(const auto& item:programs){banks.insert(item.first.first);item.second.format==Format::sf2?++sf2:++sfz;zones+=item.second.zones.size();for(const auto& z:item.second.zones)mods+=z.mods.size();}
+    return "Library information. Occupied banks: "+juce::String(int(banks.size()))+". Stored programs: "+juce::String(int(programs.size()))+" (SF2 "+juce::String(int(sf2))+", SFZ "+juce::String(int(sfz))+"). Stored zones: "+juce::String(juce::int64(zones))+". Explicit modulators: "+juce::String(juce::int64(mods))+". Unique audio resources including draft: "+juce::String(juce::int64(packed.pool.samples.size()))+". Encoded audio bytes: "+juce::String(juce::int64(packed.pool.bytes()))+". Full unique decoded channel frames: "+juce::String(juce::int64(frames))+". Raw PCM estimates before slicing, sharing and metadata: 16 bit "+juce::String(juce::int64(frames*2))+" bytes; 24 bit "+juce::String(juce::int64(frames*3))+" bytes. Export size and table usage depend on conversion and are measured during export.";
+}
+struct SplitOutput {juce::File directory;juce::File map;size_t parts=0;uint64_t bytes=0;};
+template<class Writer> SplitOutput exportSplit(const juce::File& target,const std::vector<Address>& addresses,Writer writer,const std::atomic<bool>* cancel=nullptr){
+    require(!addresses.empty(),"No playable programs to export");auto destination=target.getSiblingFile(target.getFileNameWithoutExtension()+"_Parts");require(!destination.exists(),"Split destination folder already exists; choose a different export name");
+    auto staging=destination.getSiblingFile("LSFX-export-"+juce::Uuid().toString());auto dir=pathOf(staging);require(std::filesystem::create_directory(dir),"Cannot create split staging folder");
+    try{std::vector<sf2export::SplitPart> parts;sf2export::splitRanges(addresses,0,addresses.size(),dir,parts,writer,cancel);sf2export::checkCancel(cancel);
+        juce::XmlElement xml("LSoundFontState");xml.setAttribute("version",14);xml.setAttribute("relativeSources",true);xml.setAttribute("file",js(parts.front().path.filename().u8string()));xml.setAttribute("ch1",addresses.front().first*128+addresses.front().second);xml.setAttribute("ch10",128*128);
+        uint64_t bytes=0;for(size_t i=0;i<parts.size();++i){bytes+=std::filesystem::file_size(parts[i].path);if(i==0)continue;for(const auto& a:parts[i].addresses){auto* e=xml.createNewChildElement("MapEdit");e->setAttribute("bank",a.first);e->setAttribute("program",a.second);e->setAttribute("sourceBank",a.first);e->setAttribute("sourceProgram",a.second);e->setAttribute("path",js(parts[i].path.filename().u8string()));}}
+        auto name=target.getFileNameWithoutExtension()+".lsfx";auto f=staging.getChildFile(name);require(f.replaceWithText(xml.toString()),"Cannot write split library preset");sf2export::checkCancel(cancel);installNew(staging,destination);return {destination,destination.getChildFile(name),parts.size(),bytes};
+    }catch(...){std::error_code ec;std::filesystem::remove_all(dir,ec);throw;}
+}
+inline SplitOutput exportSplitLibrary(const Project& work,const Library& programs,const juce::File& target,bool highResolution,sfzexport::Report* report=nullptr,const std::atomic<bool>* cancel=nullptr){
+    std::vector<Address> addresses;for(const auto& item:programs)addresses.push_back(item.first);juce::AudioFormatManager formats;formats.registerBasicFormats();sfzexport::Report total;total.bits=highResolution?24:16;
+    auto result=exportSplit(target,addresses,[&](size_t first,size_t last,const Path& path){Library subset;for(size_t i=first;i<last;++i)subset.emplace(addresses[i],programs.at(addresses[i]));sfzexport::Report current;std::fstream out(path,std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open split part");writeSF2Library(work,subset,out,[&](const Sample& sample){return decode(formats,sample);},&current,highResolution,cancel);out.close();require(bool(out),"Cannot close split part");total.regions+=current.regions;total.skipped+=current.skipped;total.warnings.insert(current.warnings.begin(),current.warnings.end());},cancel);if(report)*report=std::move(total);return result;
 }
 struct EditorPosition {int page=0,sample=0,zone=0,parameter=0,mode=0,start=60,step=0,focus=10,modSource=129,modRow=0,modColumn=0,bank=0,program=0;};
 struct Draft {Project project;Library programs;juce::File savedFile;bool dirty=false;EditorPosition position;std::vector<Project> undo,redo;std::optional<Zone> clipboard;std::optional<Address> activeProgram;};

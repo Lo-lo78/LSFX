@@ -15,14 +15,18 @@ class FluidEditorBank {
     static std::shared_ptr<const Mods> makeMods(const Zone& z){auto mods=std::make_shared<Mods>();for(const auto& m:z.mods)if(!m.sfz&&validMod(m)){std::unique_ptr<fluid_mod_t,ModDeleter> v(new_fluid_mod());require(bool(v),"Cannot allocate modulator");fluid_mod_set_source1(v.get(),m.source&127,flags(m.source));fluid_mod_set_source2(v.get(),m.secondary&127,flags(m.secondary));fluid_mod_set_dest(v.get(),m.destination);fluid_mod_set_amount(v.get(),m.amount);fluid_mod_set_transform(v.get(),m.transform);mods->push_back(std::move(v));}return mods;}
     struct VoiceZone {int lo,hi,lv,hv;fluid_sample_t* sample;Generators gen;std::shared_ptr<const Mods> mods;};
     std::vector<Sample> sources;
-    std::vector<Asset> assets;
+    std::vector<std::shared_ptr<Asset>> assets;
+    int bankNumber=0,programNumber=0;
+    std::string displayName="LSFX editor";
+    friend class FluidProjectBank;
     std::vector<VoiceZone> zones;
     static const char* bankName(fluid_sfont_t*){return "LSFX editor";}
-    static const char* presetName(fluid_preset_t*){return "LSFX editor";}
-    static int presetNumber(fluid_preset_t*){return 0;}
+    static const char* presetName(fluid_preset_t* p){return static_cast<FluidEditorBank*>(fluid_preset_get_data(p))->displayName.c_str();}
+    static int presetBank(fluid_preset_t* p){return static_cast<FluidEditorBank*>(fluid_preset_get_data(p))->bankNumber;}
+    static int presetNumber(fluid_preset_t* p){return static_cast<FluidEditorBank*>(fluid_preset_get_data(p))->programNumber;}
     static fluid_preset_t* getPreset(fluid_sfont_t* bank,int number,int program){
         if(number!=0||program!=0)return nullptr;
-        auto* preset=new_fluid_preset(bank,presetName,presetNumber,presetNumber,noteOn,delete_fluid_preset);
+        auto* preset=new_fluid_preset(bank,presetName,presetBank,presetNumber,noteOn,delete_fluid_preset);
         if(preset)fluid_preset_set_data(preset,fluid_sfont_get_data(bank));return preset;
     }
     static int noteOn(fluid_preset_t* preset,fluid_synth_t* synth,int channel,int key,int vel){
@@ -57,9 +61,10 @@ class FluidEditorBank {
         return g;
     }
 public:
-    FluidEditorBank(const Project& p,const std::function<sfzexport::Audio(const Sample&)>& decode):sources(p.samples){
+    using AssetCache=std::map<std::pair<const Blob*,int>,std::shared_ptr<Asset>>;
+    FluidEditorBank(const Project& p,const std::function<sfzexport::Audio(const Sample&)>& decode,AssetCache* cache=nullptr):sources(p.samples),displayName(p.name){
         p.validate();assets.reserve(p.samples.size());
-        for(const auto& s:p.samples){auto audio=decode(s);require(audio.channels==1||audio.channels==2,"Invalid preview sample channels");Asset a;a.frames=int(audio.pcm.size()/size_t(audio.channels));a.channels=audio.channels;
+        for(const auto& s:p.samples){const auto key=std::make_pair(s.bytes.get(),s.root);if(cache){auto it=cache->find(key);if(it!=cache->end()){assets.push_back(it->second);continue;}}auto audio=decode(s);require(audio.channels==1||audio.channels==2,"Invalid preview sample channels");auto asset=std::make_shared<Asset>();auto& a=*asset;a.frames=int(audio.pcm.size()/size_t(audio.channels));a.channels=audio.channels;
             require(a.frames>0,"Invalid decoded editor sample length");
             std::vector<short> pcm(size_t(a.frames));std::vector<char> low(size_t(a.frames));
             for(int ch=0;ch<a.channels;++ch){for(int i=0;i<a.frames;++i){float v=audio.pcm[size_t(i)*a.channels+ch];require(std::isfinite(v),"Invalid preview PCM");auto q=uint32_t(sf2export::pcm24(v));pcm[size_t(i)]=short(q>>8);low[size_t(i)]=uint8_t(q);}
@@ -68,7 +73,7 @@ public:
                 // copy_data=true sets an eight-frame leading guard; loop end is
                 // exclusive for the renderer. Offset generators reference this header.
                 require(fluid_sample_set_loop(slot.get(),8,unsigned(8+a.frames))==FLUID_OK&&fluid_sample_set_pitch(slot.get(),s.root,0)==FLUID_OK,"Cannot configure editor sample");
-            }assets.push_back(std::move(a));
+            }if(cache)cache->emplace(key,asset);assets.push_back(std::move(asset));
         }
         replaceZones(p);
     }
@@ -78,7 +83,7 @@ public:
     using Prepared=std::vector<VoiceZone>;
     Prepared prepareZones(const Project& p)const{
         p.validate();Prepared next;next.reserve(p.zones.size()*2);
-        for(const auto& z:p.zones){const auto& a=assets.at(size_t(z.sample));auto fixed=z;Sample bounds;bounds.frames=a.frames;clampFrames(fixed,bounds);
+        for(const auto& z:p.zones){const auto& a=*assets.at(size_t(z.sample));auto fixed=z;Sample bounds;bounds.frames=a.frames;clampFrames(fixed,bounds);
             auto mods=makeMods(fixed);for(int ch=0;ch<a.channels;++ch)next.push_back({fixed.low,fixed.high,fixed.lowVel,fixed.highVel,a.pcm[size_t(ch)].get(),generators(fixed,a,ch),mods});
         }
         return next;
@@ -86,5 +91,25 @@ public:
     void installZones(Prepared& next) noexcept{zones.swap(next);}
     void replaceZones(const Project& p){auto next=prepareZones(p);installZones(next);}
     void install(fluid_synth_t* synth){auto* bank=new_fluid_sfont(bankName,getPreset,nullptr,nullptr,delete_fluid_sfont);require(bank,"Cannot allocate virtual editor SoundFont");fluid_sfont_set_data(bank,this);const int id=fluid_synth_add_sfont(synth,bank);if(id<0){delete_fluid_sfont(bank);throw std::runtime_error("Cannot install virtual editor SoundFont");}require(fluid_synth_program_select(synth,0,id,0,0)==FLUID_OK,"Cannot select virtual editor SoundFont");}
+};
+// A project bank is not a serialized SoundFont: the address lookup uses a
+// dynamic map and no 16-bit hydra index or RIFF size field.
+class FluidProjectBank {
+    std::map<Address,std::unique_ptr<FluidEditorBank>> programs;
+    static const char* bankName(fluid_sfont_t*){return "LSFX instrument project";}
+    static fluid_preset_t* getPreset(fluid_sfont_t* s,int bank,int program){
+        auto* self=static_cast<FluidProjectBank*>(fluid_sfont_get_data(s));auto it=self->programs.find({bank,program});if(it==self->programs.end())return nullptr;
+        auto* p=new_fluid_preset(s,FluidEditorBank::presetName,FluidEditorBank::presetBank,FluidEditorBank::presetNumber,FluidEditorBank::noteOn,delete_fluid_preset);
+        if(p)fluid_preset_set_data(p,it->second.get());return p;
+    }
+public:
+    FluidProjectBank(const Library& library,const std::function<sfzexport::Audio(const Sample&)>& decode){
+        FluidEditorBank::AssetCache cache;
+        for(const auto& item:library)if(item.second.format==Format::sf2){auto p=std::make_unique<FluidEditorBank>(item.second,decode,&cache);p->bankNumber=item.first.first;p->programNumber=item.first.second;programs.emplace(item.first,std::move(p));}
+        // Playback only needs decoded shared assets and descriptors, not a second copy of the encoded source files.
+        for(auto& item:programs)std::vector<Sample>().swap(item.second->sources);
+    }
+    bool empty()const{return programs.empty();}
+    int install(fluid_synth_t* synth){auto* bank=new_fluid_sfont(bankName,getPreset,nullptr,nullptr,delete_fluid_sfont);require(bank,"Cannot allocate project SoundFont");fluid_sfont_set_data(bank,this);const int id=fluid_synth_add_sfont(synth,bank);if(id<0){delete_fluid_sfont(bank);throw std::runtime_error("Cannot install project SoundFont");}return id;}
 };
 }

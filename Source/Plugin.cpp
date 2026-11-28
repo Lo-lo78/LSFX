@@ -46,7 +46,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     lsfx::sfzexport::Audio a;
     if(reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0)
         throw lsfx::sfzexport::SampleUnavailable("Unsupported SFZ sample channel count or empty audio");
-    if(reader->lengthInSamples>100000000)throw std::runtime_error("SFZ sample exceeds supported frame limit: "+path.u8string());
+    if(reader->lengthInSamples>((std::numeric_limits<int>::max)()-64))throw std::runtime_error("SFZ sample exceeds supported frame limit: "+path.u8string());
     a.channels=int(reader->numChannels); a.rate=int(reader->sampleRate);a.sourceBytes=uint64_t(sampleFile.getSize());a.sourceBits=int(reader->bitsPerSample);
     const auto& meta=reader->metadataValues;
     a.root=meta.getValue("MidiUnityNote","60").getIntValue();
@@ -66,7 +66,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST55";
+constexpr auto lsfxVersion="0.99.3 TEST56";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -143,7 +143,9 @@ Controls emptyControls() { Controls c; c.fill(unset); return c; }
 int controlIndex(int ch,int id) { return ch*slots+id; }
 const ControlSpec* sf2Spec(int id) { for(const auto& c:sf2Controls) if(c.id==id) return &c; return nullptr; }
 struct CCLabel { int cc; juce::String name; int initial=unset; };
-struct Preset { int bank, program; juce::String name; juce::String path; int sourceBank=0, sourceProgram=0, font=-1, sfzIndex=-1; };
+struct Preset { int bank, program; juce::String name; juce::String path; int sourceBank=0, sourceProgram=0, font=-1, sfzIndex=-1; juce::String playbackPath; };
+static juce::String playbackPath(const Preset& p){return p.playbackPath.isNotEmpty()?p.playbackPath:p.path;}
+static bool presetIsSfz(const Preset& p){return juce::File(playbackPath(p)).hasFileExtension("sfz");}
 struct MapEdit { int bank=0, program=-1, sourceBank=0, sourceProgram=0; juce::String path; bool clear=false; };
 using MapEdits=std::vector<MapEdit>;
 static juce::String mapDisplayPath(const juce::String& base,const MapEdits& edits) {
@@ -169,6 +171,7 @@ std::vector<Preset> catalogSF2(fluid_synth_t* synth,int font,const juce::String&
 }
 juce::String sourceName(const juce::String& path) {
     const juce::File f(path);
+    if(f.hasFileExtension("lsfx-instrument"))return "Project "+f.getFileNameWithoutExtension();
     return (f.hasFileExtension("sfz")?juce::String("SFZ "):juce::String("SF2 "))+f.getFileNameWithoutExtension();
 }
 struct CatalogResult { std::vector<Preset> presets; juce::String error; };
@@ -262,6 +265,8 @@ std::unique_ptr<SfzSlot> createSfz(const juce::String& path,double rate,std::vec
 struct Engine {
     fluid_settings_t* settings = nullptr;
     fluid_synth_t* synth = nullptr;
+    std::vector<std::unique_ptr<lsfx::instrument::FluidProjectBank>> projectBanks;
+    std::vector<std::unique_ptr<lsfx::instrument::ProjectSfzFiles>> projectFiles;
     std::vector<SfzSource> sfzSources;
     std::array<SfzSlot*,channels> sfzActive{};
     std::array<int,channels> sfzAddress{};
@@ -342,7 +347,7 @@ Programs initialPrograms(bool standaloneSfz,int address=0) {
     }
     return p;
 }
-struct Request { juce::String path; double rate = 44100; Programs programs = defaults(); uint64_t serial = 0; Controls controls=emptyControls(); MapEdits edits; int sfzCode=0; std::optional<InstrumentGains> restoredGains; int resetGainBank=-1,resetGainProgram=-1; std::optional<lsfx::NoteAssignments> restoredNotes; };
+struct Request { juce::String path; double rate = 44100; Programs programs = defaults(); uint64_t serial = 0; Controls controls=emptyControls(); MapEdits edits; int sfzCode=0; std::optional<InstrumentGains> restoredGains; int resetGainBank=-1,resetGainProgram=-1; std::optional<lsfx::NoteAssignments> restoredNotes; bool selectFirstProject=false; };
 struct View { juce::String path, status = "No SoundFont loaded"; std::vector<Preset> presets; uint64_t revision = 0; bool loading = false; bool ready=false; std::map<juce::String,std::vector<CCLabel>> labels; };
 }
 
@@ -546,9 +551,11 @@ public:
     }
     juce::Result readPresetFile(const juce::File& f,juce::MemoryBlock& state,juce::String& missing) {
         missing.clear();
-        if(!f.isAChildOf(presetRoot())||!f.hasFileExtension("lsfx")||!f.existsAsFile()) return juce::Result::fail("Preset not found");
+        if(!f.hasFileExtension("lsfx")||!f.existsAsFile()) return juce::Result::fail("Preset not found");
         juce::XmlDocument doc(f); auto xml=doc.getDocumentElement();
         if(!xml||!xml->hasTagName("LSoundFontState")) return juce::Result::fail("Invalid LSFX preset");
+        const bool relativeSources=xml->getBoolAttribute("relativeSources",false);
+        if(relativeSources){auto resolve=[&](juce::XmlElement& e,const char* key){auto path=e.getStringAttribute(key);if(path.isNotEmpty()&&!juce::File::isAbsolutePath(path))e.setAttribute(key,f.getParentDirectory().getChildFile(path).getFullPathName());};resolve(*xml,"file");for(auto* e=xml->getFirstChildElement();e;e=e->getNextElement())if(e->hasTagName("MapEdit"))resolve(*e,"path");xml->removeAttribute("relativeSources");}
         const auto path=xml->getStringAttribute("file");
         if(path.isNotEmpty()) {
             if(!juce::File::isAbsolutePath(path)) return juce::Result::fail("Invalid instrument path: "+path);
@@ -560,7 +567,7 @@ public:
             if(!juce::File::isAbsolutePath(mapped)) return juce::Result::fail("Invalid instrument path: "+mapped);
             if(!juce::File(mapped).existsAsFile()) {missing=mapped; return juce::Result::fail("Instrument file not found");}
         }
-        xml->setAttribute("presetFile",f.getRelativePathFrom(presetRoot())); copyXmlToBinary(*xml,state); return juce::Result::ok();
+        if(f.isAChildOf(presetRoot()))xml->setAttribute("presetFile",f.getRelativePathFrom(presetRoot()));else xml->removeAttribute("presetFile"); copyXmlToBinary(*xml,state); return juce::Result::ok();
     }
     juce::Result appendOpenedSFZ(const juce::Array<juce::File>& files,int& omitted) {
         omitted=0;const auto v=getView();if(v.loading)return juce::Result::fail("Wait for the current load to finish");
@@ -585,11 +592,11 @@ public:
     }
     void loadFile(const juce::File& f) {
         setCurrentPresetFile(juce::File{});
-        if(f.hasFileExtension("sfz")) setUiChannel(0);
+        if(f.hasFileExtension("sfz;lsfx-instrument")) setUiChannel(0);
         if(f.hasFileExtension("sf2;sf3") && midiFX->getIndex()==1 && effects->getIndex()==0)
             effects->setValueNotifyingHost(effects->convertTo0to1(3.0f));
         auto p=initialPrograms(f.hasFileExtension("sfz"));
-        load(f.getFullPathName(),p,emptyControls(),{},0,false,InstrumentGains{},-1,-1,lsfx::NoteAssignments{});
+        load(f.getFullPathName(),p,emptyControls(),{},0,f.hasFileExtension("lsfx-instrument"),InstrumentGains{},-1,-1,lsfx::NoteAssignments{},f.hasFileExtension("lsfx-instrument"));
     }
     juce::AudioParameterFloat& gainParameter() { return *gain; }
     juce::AudioParameterFloat& channelGainParameter(int ch) { return *channelGain[static_cast<size_t>(ch)]; }
@@ -876,7 +883,7 @@ public:
                 e.clear=entry->getBoolAttribute("clear",false);
                 if(e.program>=-1&&lsfx::validAddress(e.bank,e.program<0?0:e.program)) {
                     if(e.clear&&e.path.isEmpty()) edits.push_back(std::move(e));
-                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
+                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3;lsfx-instrument")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
                 }
             }
             const auto basePath=x->getStringAttribute("file");
@@ -1234,7 +1241,7 @@ private:
               if(!engine||selected[ch].load()!=code||engine->sfzActive[ch]) continue;
               const auto* p=findPreset(engine->map,code);
               if(!p||p->sfzIndex<0) continue;
-              index=p->sfzIndex; path=p->path; rate=engine->rate; serial=engine->serial;
+              index=p->sfzIndex; path=playbackPath(*p); rate=engine->rate; serial=engine->serial;
               for(auto& slot:engine->sfzSources[static_cast<size_t>(index)].pool) if(slot&&slot->owner<0) {sfzRetry[ch].store(code);index=-1;break;}
             }
             if(index<0) continue;
@@ -1271,7 +1278,7 @@ private:
         else for(int i=0;i<channels;++i) { int cmd=commands[i].load(); p[i]=cmd>=0 ? cmd : selected[i].load(); }
     }
     uint64_t loadingSerial=0, failedSerial=~uint64_t(0);
-    void load(const juce::String& path,Programs p,Controls c=emptyControls(),MapEdits edits={},int sfzCode=0,bool preserveOnFailure=false,std::optional<InstrumentGains> restoredGains=std::nullopt,int resetGainBank=-1,int resetGainProgram=-1,std::optional<lsfx::NoteAssignments> restoredNotes=std::nullopt) {
+    void load(const juce::String& path,Programs p,Controls c=emptyControls(),MapEdits edits={},int sfzCode=0,bool preserveOnFailure=false,std::optional<InstrumentGains> restoredGains=std::nullopt,int resetGainBank=-1,int resetGainProgram=-1,std::optional<lsfx::NoteAssignments> restoredNotes=std::nullopt,bool selectFirstProject=false) {
         { std::lock_guard<std::mutex> lock(requestMutex);
           midiResetRequested.store(false);
           importRollback.reset();
@@ -1282,7 +1289,7 @@ private:
                   for(int i=0;i<channels;++i) importRollback->programs[i]=current(i);
               }
           }
-          latest={path,hostRate.load(),p,latest.serial+1,c,std::move(edits),sfzCode,std::move(restoredGains),resetGainBank,resetGainProgram,std::move(restoredNotes)}; pending=true;
+          latest={path,hostRate.load(),p,latest.serial+1,c,std::move(edits),sfzCode,std::move(restoredGains),resetGainBank,resetGainProgram,std::move(restoredNotes),selectFirstProject}; pending=true;
           const bool empty=path.isEmpty()&&latest.edits.empty();
           if(empty) clearing.store(true);
           const auto display=mapDisplayPath(path,latest.edits);
@@ -1329,6 +1336,12 @@ private:
                         auto source=[&](const juce::String& path)->const std::vector<Preset>* {
                             if(auto it=sources.find(path);it!=sources.end()) return &it->second;
                             if(!juce::File(path).existsAsFile()) {error="SoundFont not found: "+path;return nullptr;}
+                            if(juce::File(path).hasFileExtension("lsfx-instrument")){
+                                try{using namespace lsfx::instrument;auto library=playableProject(openLibraryProject(juce::File(path)));juce::AudioFormatManager formats;formats.registerBasicFormats();
+                                    auto bank=std::make_unique<FluidProjectBank>(library,[&](const Sample& sample){return decode(formats,sample);});int font=-1;if(!bank->empty()){fresh->projectBanks.push_back(std::move(bank));font=fresh->projectBanks.back()->install(fresh->synth);if(fresh->font<0)fresh->font=font;}
+                                    auto files=std::make_unique<ProjectSfzFiles>(library);std::vector<Preset> list;list.reserve(library.size());for(const auto& item:library){auto addr=item.first;Preset p{addr.first,addr.second,js(item.second.name),path,addr.first,addr.second,item.second.format==Format::sf2?font:-1};if(auto it=files->definitions.find(addr);it!=files->definitions.end())p.playbackPath=fileOf(it->second).getFullPathName();list.push_back(std::move(p));}fresh->projectFiles.push_back(std::move(files));return &sources.emplace(path,std::move(list)).first->second;
+                                }catch(const std::exception& ex){error="Cannot open instrument project: "+juce::String::fromUTF8(ex.what());return nullptr;}
+                            }
                             const int font=fluid_synth_sfload(fresh->synth,path.toRawUTF8(),fresh->font<0?1:0);
                             if(font<0) {error="Unable to load SoundFont: "+path;return nullptr;}
                             if(fresh->font<0) fresh->font=font;
@@ -1355,26 +1368,27 @@ private:
                             } else error="Source preset no longer exists: "+e.path;
                         }
                         if(error.isEmpty()) {
+                            if(r.selectFirstProject&&!mapped.empty()){if(!mapped.count(r.programs[0]))r.programs[0]=mapped.begin()->first;fresh->resetPrograms=r.programs;}
                             std::map<juce::String,int> sfzIndices;
                             for(auto& item:mapped) {
                                 auto& p=item.second;
-                                if(juce::File(p.path).hasFileExtension("sfz")) {
-                                    auto it=sfzIndices.find(p.path);
+                                if(presetIsSfz(p)) {
+                                    const auto audioPath=playbackPath(p);auto it=sfzIndices.find(audioPath);
                                     if(it==sfzIndices.end()) {
                                         const int index=static_cast<int>(fresh->sfzSources.size());
-                                        SfzSource entry; entry.path=p.path;
+                                        SfzSource entry; entry.path=audioPath;
                                         // One preload per distinct source; extra copies only for currently selected channels.
                                         int copies=0;
-                                        for(int code:r.programs) {auto pos=mapped.find(code); if(pos!=mapped.end()&&pos->second.path==p.path) ++copies;}
+                                        for(int code:r.programs) {auto pos=mapped.find(code); if(pos!=mapped.end()&&playbackPath(pos->second)==audioPath) ++copies;}
                                         copies=juce::jmax(1,copies);
                                         for(int i=0;i<copies;++i) {
-                                            entry.pool[i]=createSfz(p.path,r.rate,i==0?&entry.labels:nullptr,i==0?&entry.initialCC:nullptr);
+                                            entry.pool[i]=createSfz(audioPath,r.rate,i==0?&entry.labels:nullptr,i==0?&entry.initialCC:nullptr);
                                             if(!entry.pool[i]) {error="Unable to load SFZ: "+p.path;break;}
                                         }
                                         if(error.isNotEmpty()) break;
-                                        labels.emplace(p.path,entry.labels);
+                                        labels.emplace(audioPath,entry.labels);
                                         fresh->sfzSources.push_back(std::move(entry));
-                                        it=sfzIndices.emplace(p.path,index).first;
+                                        it=sfzIndices.emplace(audioPath,index).first;
                                     }
                                     p.sfzIndex=it->second;
                                 } else fresh->hasSF2=true;
@@ -1434,7 +1448,7 @@ private:
                 if(error.isEmpty()&&r.resetGainBank>=0) lsfx::clearAddress(noteAssignments,r.resetGainBank,r.resetGainProgram);
               }
               }
-              latest.restoredNotes.reset(); latest.restoredGains.reset(); latest.resetGainBank=-1; latest.resetGainProgram=-1;
+              latest.selectFirstProject=false; latest.restoredNotes.reset(); latest.restoredGains.reset(); latest.resetGainBank=-1; latest.resetGainProgram=-1;
               loadingSerial=0; failedSerial=error.isNotEmpty()?r.serial:~uint64_t(0);
               { std::lock_guard<std::mutex> ui(viewMutex);
                 view.ready=error.isEmpty()&&!empty; view.labels=std::move(labels); view.path=mapDisplayPath(r.path,r.edits); view.presets=error.isEmpty()?std::move(presets):std::vector<Preset>{}; view.loading=false;
@@ -1527,7 +1541,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST55":"LSFX 0.99.3 TEST55 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST56":"LSFX 0.99.3 TEST56 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1594,7 +1608,8 @@ public:
         panelLabel.setTitle("Preset information"); panelLabel.setJustificationType(juce::Justification::centredLeft); addAndMakeVisible(panelLabel);
         setup(exportButton,"Export SoundFont",42); exportButton.setDescription("Choose 24 or 16 bit from the export menu. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
-        setup(aboutButton,"About",44); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
+        setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
+        setup(aboutButton,"About",45); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
         const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nSF2.04 24-bit import, preview and export. Alt+E or Export SoundFont opens a 24/16 bit menu. In F6, Export SF2 library opens the same menu. Up/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
@@ -1721,7 +1736,7 @@ public:
         for(int ch=0;ch<channels;++ch) routeLevels[ch].setBounds(routes.getX()+ch*cellWidth,routes.getY(),cellWidth,routes.getHeight());
         auto lv=r.removeFromTop(38); levelLabel.setBounds(lv.removeFromLeft(200)); levelReadout.setBounds(lv.removeFromRight(100)); level.setBounds(lv.reduced(0,3));
         line(bankLabel,bank);line(programLabel,program);
-        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(140)); saveButton.setBounds(buttons.removeFromLeft(125)); saveAsButton.setBounds(buttons.removeFromLeft(140)); exportButton.setBounds(buttons.removeFromLeft(160)); instrumentButton.setBounds(buttons.removeFromLeft(180)); aboutButton.setBounds(buttons.removeFromLeft(100));
+        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); aboutButton.setBounds(buttons.removeFromLeft(80));
     }
 private:
     Processor& proc;
@@ -1743,9 +1758,9 @@ private:
     uint64_t noteEventSeen=0;
     std::map<int,lsfx::NoteAssignment> noteRows;
     juce::Rectangle<int> noteArea;
-    Keyed<juce::TextButton> exportButton{"Export SoundFont"},instrumentButton{"Instrument Editor"};
+    Keyed<juce::TextButton> exportButton{"Export SoundFont"},instrumentButton{"Instrument Editor"},libraryInfoButton{"Library information"};
     std::unique_ptr<InstrumentEditorPanel> instrumentPanel;
-    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message,report;};
+    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message,report;bool splitNeeded=false;std::function<void()> retrySplit;};
     juce::String lastExportReport;
     std::shared_ptr<ExportJob> exportJob;
     std::thread exportThread;
@@ -1798,14 +1813,14 @@ private:
         for(;c&&c!=this;c=c->getParentComponent()) {
             if(c==&open)return 1; if(c==&parameters)return 2; if(c==&channel)return 3;
             if(c==&level)return 36; if(c==&bank)return 37; if(c==&program)return 38;
-            if(c==&presetsButton)return 39; if(c==&saveButton)return 40; if(c==&saveAsButton)return 41; if(c==&aboutButton)return 42; if(c==&exportButton)return 43; if(c==&instrumentButton)return 44;
+            if(c==&presetsButton)return 39; if(c==&saveButton)return 40; if(c==&saveAsButton)return 41; if(c==&aboutButton)return 42; if(c==&exportButton)return 43; if(c==&instrumentButton)return 44;if(c==&libraryInfoButton)return 45;
             if(c==&grid)return 50; if(c==&value)return 51; if(c==&closeGrid)return 52;
             for(int i=0;i<channels;++i) {if(c==&channelLevels[i])return 4+i; if(c==&routeLevels[i])return 20+i;}
         } return 0;
     }
     juce::Component& focusTarget(int id) {
         if(id>=4&&id<20)return channelLevels[id-4]; if(id>=20&&id<36)return routeLevels[id-20];
-        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:return bank;case 38:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
+        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:return bank;case 38:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 45:return libraryInfoButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
     }
     void rememberFocus(int id) {
         if(!id)return;
@@ -1899,7 +1914,7 @@ private:
     }
     void showGrid(bool show,juce::Component* destination=nullptr) {
         gridOpen=show; search.reset();
-        const auto main=std::array<juce::Component*,19>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton};
+        const auto main=std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton};
         const auto panel=std::array<juce::Component*,6>{&grid,&value,&closeGrid,&gridTitle,&hint,&valueReadout};
         // Reveal the destination before hiding the old focused controls.
         if(show) for(auto* c:panel) c->setVisible(true);
@@ -1930,7 +1945,7 @@ private:
                 rows.push_back({rowInstrumentGain,"SFZ instrument gain",sfzGainMin,sfzGainMax,0.1,false," dB"});
                 rows.push_back({rowSfzQuality,"SFZ live sample quality",0,11,1,true,{}});
                 if(const auto* p=findPreset(cached.presets,proc.current(selectedChannel()))) {
-                    if(const auto it=cached.labels.find(p->path);it!=cached.labels.end())
+                    if(const auto it=cached.labels.find(playbackPath(*p));it!=cached.labels.end())
                         for(const auto& cc:it->second) rows.push_back({cc.cc,cc.name+" (CC"+juce::String(cc.cc)+")",0,127,1,false,{}});
                 }
             } else {
@@ -2438,7 +2453,7 @@ private:
         if(panelMode==Panel::none) {const int id=focusId(juce::Component::getCurrentlyFocusedComponent());panelReturn=id?id:proc.editorMemory.focus;}
         juce::ScopedValueSetter<bool> guard(focusTransition,true);
         if(gridOpen) showGrid(false);
-        for(auto* c:std::array<juce::Component*,19>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton}) c->setVisible(false);
+        for(auto* c:std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton}) c->setVisible(false);
         for(auto& c:channelLevels) c.setVisible(false);
         for(auto& c:routeLevels) c.setVisible(false);
         initialFocusPending=false; returnFromChooser=false;
@@ -2474,7 +2489,7 @@ private:
     juce::String getNameForRow(int row) override {
         if(!juce::isPositiveAndBelow(row,getNumRows())) return {};
         if(panelMode==Panel::source) return sourceEntries[static_cast<size_t>(row)].second;
-        const auto& f=browserEntries[static_cast<size_t>(row)]; return f.isDirectory()?"Folder "+f.getFileName():f.getFileNameWithoutExtension();
+        const auto& f=browserEntries[static_cast<size_t>(row)]; return f.isDirectory()?"Folder "+f.getFileName():f.getFileNameWithoutExtension()+(f.hasFileExtension("lsfx-instrument")?juce::String(", Instrument project"):juce::String(", Preset"));
     }
     void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override {
         if(selected) g.fillAll(juce::Colour(0xff304d66));
@@ -2490,6 +2505,7 @@ private:
         if(!insideLibrary(browserDirectory)||!browserDirectory.isDirectory()) browserDirectory=presetRoot();
         for(const auto& f:browserDirectory.findChildFiles(juce::File::findDirectories,false)) if(!f.isHidden()) browserEntries.push_back(f);
         for(const auto& f:browserDirectory.findChildFiles(juce::File::findFiles,false,"*.lsfx")) if(!f.isHidden()) browserEntries.push_back(f);
+        for(const auto& f:browserDirectory.findChildFiles(juce::File::findFiles,false,"*.lsfx-instrument")) if(!f.isHidden()) browserEntries.push_back(f);
         std::sort(browserEntries.begin(),browserEntries.end(),[](const juce::File& a,const juce::File& b){if(a.isDirectory()!=b.isDirectory()) return a.isDirectory();return a.getFileName().compareNatural(b.getFileName(),false)<0;});
         setPanelLabel("Preset browser. "+(browserDirectory==presetRoot()?juce::String("LSFX"):browserDirectory.getRelativePathFrom(presetRoot())));
         presetList.updateContent(); presetList.deselectAllRows();
@@ -2522,6 +2538,7 @@ private:
         loadPreset(f);
     }
     void loadPreset(const juce::File& f) {
+        if(f.hasFileExtension("lsfx-instrument")){pendingBrowserPreset=juce::File{};proc.loadFile(f);rememberSetting("presetBrowserDirectory",f.getParentDirectory().getFullPathName());closePanel();announceLoaded=true;refresh(true);return;}
         juce::MemoryBlock state; juce::String missing;
         const auto result=proc.readPresetFile(f,state,missing);
         if(result.failed()) {
@@ -2578,11 +2595,11 @@ private:
     }
     void renamePreset() {
         const auto f=selectedPreset(); if(f==juce::File{}) return;
-        const bool folder=f.isDirectory();
-        showNamePanel(folder?"Folder name":"Preset name",folder?f.getFileName():f.getFileNameWithoutExtension(),[this,f,folder]{
-            auto name=panelText.getText().trim(); if(!folder&&name.endsWithIgnoreCase(".lsfx")) name=name.dropLastCharacters(5);
+        const bool folder=f.isDirectory();const auto extension=f.getFileExtension();
+        showNamePanel(folder?"Folder name":"Preset name",folder?f.getFileName():f.getFileNameWithoutExtension(),[this,f,folder,extension]{
+            auto name=panelText.getText().trim(); if(!folder&&name.endsWithIgnoreCase(extension)) name=name.dropLastCharacters(extension.length());
             name=legalName(name); if(name.isEmpty()) {announce("Enter a valid name");return;}
-            const auto target=f.getSiblingFile(name+(folder?juce::String{}:juce::String(".lsfx")));
+            const auto target=f.getSiblingFile(name+(folder?juce::String{}:extension));
             if(target==f) {showBrowserAt(f);return;}
             if(target.exists()||!f.moveFileTo(target)) {announce("Cannot rename. Destination may already exist.");return;}
             const auto current=proc.currentPresetFile();
@@ -2835,6 +2852,12 @@ private:
         juce::Component::SafePointer<Editor> safe(this);
         juce::Timer::callAfterDelay(150,[safe]{if(auto* e=safe.getComponent();e&&e->panelMode==Panel::exportProgress&&e->isShowing()&&e->getPeer()&&e->getPeer()->isFocused()&&!e->panelCancel.hasKeyboardFocus(true)) {e->focus(e->panelCancel);e->announce(e->panelLabel.getText());}});
     }
+    void openLibraryInfo(){
+        if(panelMode!=Panel::none||chooser||exportJob)return;const auto v=proc.getView();std::set<int> banks;std::set<juce::String> sources;size_t sf2=0,sfz=0;for(const auto& p:v.presets){banks.insert(p.bank);sources.insert(p.path);presetIsSfz(p)?++sfz:++sf2;}
+        uint64_t bytes=0;for(const auto& path:sources){auto n=juce::File(path).getSize();if(n>0)bytes+=uint64_t(n);}
+        auto text="Library information. Occupied banks: "+juce::String(int(banks.size()))+". Mapped programs: "+juce::String(int(v.presets.size()))+" (SF2 "+juce::String(int(sf2))+", SFZ "+juce::String(int(sfz))+"). Distinct source files: "+juce::String(int(sources.size()))+". Source file bytes: "+juce::String(juce::int64(bytes))+". This excludes external SFZ sample files and is not RAM usage. Export reports contain exact output size and PCM accounting.";
+        exportMessage(text,focusId(&libraryInfoButton));lastExportReport=text;panelOK.setButtonText("Copy report");panelOK.setTitle("Copy report");panelOK.setVisible(true);panelAction=[this]{juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Library report copied");};resized();
+    }
     void chooseExportDepth() {
         if(chooser||catalogBusy||importInProgress||exportJob||exportDepthMenuOpen||panelMode!=Panel::none) return;
         if(gridOpen) showGrid(false,&exportButton);
@@ -2859,7 +2882,7 @@ private:
         if(!snapshot.ready||snapshot.presets.empty()) {exportMessage("The map is empty. Nothing to export.",from);return;}
         std::vector<lsfx::sf2export::Entry> entries;
         for(const auto& p:snapshot.presets) {
-            if(!juce::File(p.path).hasFileExtension("sf2;sfz")) {exportMessage("Export supports PCM16/PCM24 SF2 and sampled SFZ sources only. Nothing was exported.",from);return;}
+            if(!juce::File(p.path).hasFileExtension("sf2;sfz;lsfx-instrument")) {exportMessage("Export supports PCM16/PCM24 SF2 and sampled SFZ sources only. Nothing was exported.",from);return;}
             if(p.bank>128) {exportMessage("A mapped bank is outside the standard SF2 range 0 to 128. Nothing was exported.",from);return;}
             entries.push_back({exportPath(juce::File(p.path)),p.sourceBank,p.sourceProgram,p.bank,p.program});
         }
@@ -2878,16 +2901,16 @@ private:
             }});
         });
     }
-    void startExport(juce::File file,std::vector<lsfx::sf2export::Entry> entries,int from,bool highResolution) {
+    void startExport(juce::File file,std::vector<lsfx::sf2export::Entry> entries,int from,bool highResolution,bool allowSplit=false) {
         const auto destination=exportPath(file);
         for(const auto& p:entries) {std::error_code ec;if(destination==p.path||std::filesystem::equivalent(destination,p.path,ec)) {exportMessage("Cannot overwrite a source SoundFont. Choose a new filename.",from);return;}}
         rememberSetting("exportDirectory",file.getParentDirectory().getFullPathName());
         if(exportThread.joinable()) exportThread.join();
-        lastExportReport.clear();auto job=std::make_shared<ExportJob>(); exportJob=job;exportProgressShown=-1;
+        lastExportReport.clear();auto job=std::make_shared<ExportJob>(); exportJob=job;exportProgressShown=-1;if(!allowSplit)job->retrySplit=[this,file,entries,from,highResolution]{startExport(file,entries,from,highResolution,true);};
         hideMainForPanel(); hidePanelControls();panelMode=Panel::exportProgress;panelReturn=from;
         setPanelLabel("Exporting SoundFont, 0 percent"); panelCancel.setButtonText("Cancel"); panelCancel.setTitle("Cancel"); panelCancel.setDescription("Cancels SoundFont export");
         panelLabel.setVisible(true);panelCancel.setVisible(true);resized();repaint();focus(panelCancel);announce(panelLabel.getText());
-        try {exportThread=std::thread([job,file,entries=std::move(entries),highResolution]() mutable {
+        try {exportThread=std::thread([job,file,entries=std::move(entries),highResolution,allowSplit]() mutable {
             try {
                 job->report="Destination: "+file.getFullPathName()+"\n\n";
                 juce::TemporaryFile temp(file);
@@ -2895,10 +2918,18 @@ private:
                 juce::AudioFormatManager formats; formats.registerBasicFormats();
                 std::map<lsfx::sf2export::Path,uint64_t> uniqueSampleFiles;std::set<int> inputDepths;lsfx::sfzexport::Decode decode=[&](const lsfx::sf2export::Path& path) {auto a=decodeSfzExportSample(formats,path,&job->cancel);uniqueSampleFiles.emplace(path,a.sourceBytes);if(a.sourceBits>0)inputDepths.insert(a.sourceBits);return a;};
                 std::map<lsfx::sf2export::Path,std::unique_ptr<juce::TemporaryFile>> converted;
+                std::map<lsfx::sf2export::Path,lsfx::instrument::Library> embedded;
+                std::map<std::tuple<lsfx::sf2export::Path,int,int>,std::unique_ptr<juce::TemporaryFile>> projectConverted;
                 size_t convertedRegions=0,skippedRegions=0,unavailableRegions=0;uint64_t referencedFrames=0,selectedFrames=0,intermediateFrames=0;
                 std::map<lsfx::sf2export::Path,lsfx::sfzexport::Report> sourceReports;std::set<lsfx::sf2export::Path> emptySources;std::vector<lsfx::sf2export::Entry> playable;
                 for(auto& entry:entries) {
                     lsfx::sf2export::checkCancel(&job->cancel);
+                    if(lsfx::sfzexport::lower(entry.path.extension().u8string())==".lsfx-instrument"){
+                        using namespace lsfx::instrument;const auto original=entry.path;auto lib=embedded.find(original);if(lib==embedded.end())lib=embedded.emplace(original,playableProject(openLibraryProject(fileOf(original)))).first;
+                        const Address addr{entry.sourceBank,entry.sourceProgram};auto it=lib->second.find(addr);require(it!=lib->second.end(),"Project program no longer exists");auto key=std::make_tuple(original,addr.first,addr.second);auto found=projectConverted.find(key);
+                        if(found==projectConverted.end()){auto intermediate=std::make_unique<juce::TemporaryFile>(juce::String(".sf2"));Library one;one.emplace(addr,it->second);lsfx::sfzexport::Report report;{std::fstream out(pathOf(intermediate->getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot create project export intermediate");writeSF2Library(it->second,one,out,[&](const Sample& sample){return lsfx::instrument::decode(formats,sample);},&report,highResolution,&job->cancel);}job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": converted regions "+juce::String(juce::int64(report.regions))+", omitted "+juce::String(juce::int64(report.skipped))+"\n";for(const auto& w:report.warnings)job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": "+js(w)+"\n";found=projectConverted.emplace(key,std::move(intermediate)).first;}
+                        entry.path=pathOf(found->second->getFile());entry.fromSfz=it->second.format==Format::sfz;entry.embeddedProject=true;playable.push_back(entry);continue;
+                    }
                     if(lsfx::sfzexport::lower(entry.path.extension().u8string())!=".sfz") {playable.push_back(entry);continue;}
                     const auto sourcePath=entry.path;
                     auto it=converted.find(entry.path);
@@ -2919,7 +2950,13 @@ private:
                 }
                 if(playable.empty())throw std::runtime_error("No playable programs remain. Nothing was exported.");
                 const auto omittedPrograms=entries.size()-playable.size();
-                lsfx::sf2export::Result result;try {result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress,highResolution);}catch(const std::exception& e){throw std::runtime_error(std::string("Assembling SoundFont: ")+e.what());}
+                lsfx::sf2export::Result result;try {result=lsfx::sf2export::exportFile(playable,exportPath(temp.getFile()),&job->cancel,&job->progress,highResolution);}catch(const std::exception& e){
+                    if(!lsfx::sf2export::isCapacityError(e.what()))throw std::runtime_error(std::string("Assembling SoundFont: ")+e.what());
+                    if(!allowSplit){job->splitNeeded=true;job->message=juce::String::fromUTF8(e.what());job->done.store(true);return;}
+                    std::sort(playable.begin(),playable.end(),[](const auto& a,const auto& b){return std::tie(a.bank,a.program)<std::tie(b.bank,b.program);});std::vector<lsfx::instrument::Address> addresses;for(const auto& p:playable)addresses.emplace_back(p.bank,p.program);
+                    auto split=lsfx::instrument::exportSplit(file,addresses,[&](size_t first,size_t last,const lsfx::sf2export::Path& path){std::vector<lsfx::sf2export::Entry> part(playable.begin()+first,playable.begin()+last);lsfx::sf2export::exportFile(std::move(part),path,&job->cancel,nullptr,highResolution);},&job->cancel);
+                    job->message="SoundFont split export completed. "+juce::String(juce::int64(split.parts))+" files, "+juce::String(juce::int64(playable.size()))+" programs. Open "+split.map.getFileName()+" to load the entire map.";job->report+="\nSplit map: "+split.map.getFullPathName()+"; total bytes: "+juce::String(juce::int64(split.bytes))+". Omitted programs: "+juce::String(juce::int64(omittedPrograms))+"; omitted SFZ regions: "+juce::String(juce::int64(skippedRegions));job->done.store(true);return;
+                }
                 lsfx::sf2export::checkCancel(&job->cancel);
                 if(!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Unable to replace destination file");
                 job->message="SoundFont export completed. PCM "+juce::String(result.bits)+" bit. Presets: "+juce::String(static_cast<juce::int64>(result.presets))+", instruments: "+juce::String(static_cast<juce::int64>(result.instruments))+", samples: "+juce::String(static_cast<juce::int64>(result.samples))+", sources: "+juce::String(static_cast<juce::int64>(result.sources))+", size: "+juce::String(double(result.bytes)/1000000.0,2)+" MB.";
@@ -2944,6 +2981,7 @@ private:
         if(!exportJob)return;
         if(exportJob->done.load()) {
             if(exportThread.joinable())exportThread.join();
+            if(exportJob->splitNeeded&&!exportJob->cancel.load()&&exportJob->retrySplit){auto retry=std::move(exportJob->retrySplit);auto reason=exportJob->message;exportJob.reset();if(panelMode==Panel::exportProgress){showConfirmation("SoundFont capacity exceeded: "+reason+". Split the library into multiple SF2 files and a linked LSFX preset?","Split library",[this,retry=std::move(retry)]{closePanel();retry();},[this]{closePanel();announce("Export cancelled; no file changed");});}return;}
             auto text=exportJob->message;lastExportReport=text+"\n\n"+exportJob->report;exportJob.reset();if(lastExportReport.isNotEmpty())text+=" Press Control+C or Tab to Copy report for details.";
             if(panelMode==Panel::exportProgress) {if(lastExportReport.isNotEmpty()){panelOK.setButtonText("Copy report");panelOK.setTitle("Copy report");panelOK.setVisible(true);panelAction=[this]{juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");};resized();}setPanelLabel(text);panelCancel.setButtonText("OK");panelCancel.setTitle("OK");panelCancel.setDescription(text);if(hasKeyboardFocus(true)) {focus(panelCancel);announce(text);}}
         } else if(!exportJob->cancel.load()) {
@@ -2959,7 +2997,7 @@ private:
         auto fallback=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const auto previous=setting("instrumentPath");if(juce::File::isAbsolutePath(previous)&&juce::File(previous).getParentDirectory().isDirectory())fallback=juce::File(previous).getParentDirectory();
         auto start=recalledDirectory("openInstrumentDirectory",fallback);
-        chooser=std::make_unique<juce::FileChooser>("Open SF2 or SFZ",start,"*.sf2;*.sfz",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>("Open SF2, SFZ, preset or instrument project",start,"*.sf2;*.sfz;*.lsfx;*.lsfx-instrument",true,false,this);
         juce::Component::SafePointer<Editor> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectMultipleItems,[safe,returnId](const juce::FileChooser& fc) {
             const auto files=fc.getResults();
@@ -2967,11 +3005,11 @@ private:
                 e->chooser.reset();
                 if(!files.isEmpty()) {
                     juce::File lastSF2;juce::Array<juce::File> sfzs;
-                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
+                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3;lsfx;lsfx-instrument"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
                     e->pendingBrowserPreset=juce::File{};
                     if(lastSF2!=juce::File{}) {
-                        rememberDirectory("openInstrumentDirectory",lastSF2);e->announceLoaded=true;e->proc.loadFile(lastSF2);
-                        if(!sfzs.isEmpty())e->openBatchNotice="; mixed selection: only the last SF2 was opened; select SFZ files separately to append";
+                        rememberDirectory("openInstrumentDirectory",lastSF2);e->announceLoaded=true;if(lastSF2.hasFileExtension("lsfx")){e->loadPreset(lastSF2);}else e->proc.loadFile(lastSF2);
+                        if(!sfzs.isEmpty())e->openBatchNotice="; mixed selection: only the last library or preset was opened; select SFZ files separately to append";
                     } else if(!sfzs.isEmpty()) {
                         rememberDirectory("openInstrumentDirectory",sfzs.getLast());int omitted=0;
                         const auto result=e->proc.appendOpenedSFZ(sfzs,omitted);

@@ -1,8 +1,16 @@
-# LSFX 0.99.3 TEST55
+# LSFX 0.99.3 TEST56
 
 28 November 2026 · Windows x64 VST3 · Lo-lo
 
 LSFX is an accessible multitimbral SF2/SFZ instrument for REAPER. Its defining feature is a fully editable MIDI bank/program map combining complete SoundFont banks, individual SF2 presets and SFZ instruments from multiple sources. Save the entire hybrid map as an LSFX preset or export it as a standalone SoundFont. Sixteen independent MIDI channels, 64 stereo audio outputs (Main 1/2 and 63 auxiliary pairs 3/4–127/128), 16 stereo parallel compressors, channel gains, SFZ program-specific gain, shared Main effects and keyboard/screen-reader navigation make it a flexible mixing instrument.
+
+## TEST56 — Direct autonomous projects and large libraries
+
+Alt+O accepts SF2, SFZ, `.lsfx` link presets and `.lsfx-instrument` self-contained libraries. The preset browser lists both LSFX file types. A project loads its committed bank/program map directly (or the draft if no programs have been committed), preserving the native SF2/SFZ format per instrument. Native SF2 project playback uses a virtual FluidSynth bank with shared decoded PCM; SFZ uses sfizz with private temporary files reconstructed from the project. No intermediate whole-library SF2 is required. Main presets and REAPER state still reference source paths; they do not embed project audio. The project remains independent of original sample files. Save and reopen in the editor to modify its contents.
+
+Editor sample/zone counts use dynamic storage within integer/index and allocation limits; the old 16,384 samples, 4,096 zones per instrument, 32,768 library zones and 100 million frame limits are removed. A single embedded audio file is still limited to about 2 GiB; the sequential archive supports aggregate sizes above ZIP/RIFF limits. XML manifest size remains bounded (512 MiB). RAM, temporary disk, sample decoding and engine constraints still apply. Library information reports mapped programs and source file bytes in the main view, and unique embedded bytes, decoded frames, zone/modulator counts and raw PCM estimates in F6; these are not exact RAM or export-capacity predictions.
+
+The existing export depth menu remains unchanged. If single-SF2 export exceeds a recognized RIFF or table capacity, both main and F6 export offer to split the library into a new `<name>_Parts` directory, with `Part_N.sf2` and a relative-path `.lsfx` preset. Every part preserves MIDI addresses. Open the linked preset with Alt+O. Keep the directory together. A single preset that cannot fit is reported rather than silently truncated. Export builds in a temporary location and publishes only after success; Escape cancels the F6 SF2 export/split. Other editor jobs retain their existing behavior. Dynamic sample loading and fully streamed editor decoding are not implemented. Full Windows/host and NVDA validation is pending.
 
 ## TEST55 — Shared export resolution menu
 

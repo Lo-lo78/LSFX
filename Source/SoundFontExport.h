@@ -37,7 +37,7 @@ inline uint16_t index16(size_t n) {require(n<=65535,"SF2 16-bit table index limi
 inline int32_t pcm24(double v){return int32_t(std::round(std::clamp(v*8388608.0,-8388608.0,8388607.0)));}
 inline void checkCancel(const std::atomic<bool>* c) {if(c&&c->load())throw std::runtime_error("Export cancelled");}
 // fromSfz survives the replacement of the original path with a temporary SF2.
-struct Entry { Path path; int sourceBank,sourceProgram,bank,program; bool fromSfz=false; };
+struct Entry { Path path; int sourceBank,sourceProgram,bank,program; bool fromSfz=false; bool embeddedProject=false; };
 inline std::string asciiName(std::string value) {
     for(auto& c:value) if(static_cast<unsigned char>(c)<32||static_cast<unsigned char>(c)>126)c=' ';
     auto first=value.find_first_not_of(' ');if(first==std::string::npos)return {};
@@ -59,7 +59,8 @@ inline std::string taggedPresetName(const Bytes& r,const std::string& label) {
     std::string original;for(size_t i=0;i<20&&r.at(i);++i)original+=char(r[i]);
     original=asciiName(original);if(original.empty())original="Preset";
     // Leave room for a terminator. The source suffix is never truncated.
-    require(!label.empty()&&label.size()<=8,"Invalid source label");
+    if(label.empty())return compactPresetName(original);
+    require(label.size()<=8,"Invalid source label");
     if(original.size()+1+label.size()<=19)return original+" "+label;
     return compactPresetName(original);
 }
@@ -172,7 +173,7 @@ class Builder {
     }
     void preset(const Entry& e) {
         auto& s=get(e.path);auto it=s.presets.find({e.sourceBank,e.sourceProgram});require(it!=s.presets.end(),"Source preset no longer exists");size_t id=it->second;auto r=slice(s.ph,id*38,38);auto a=u16(r,24),b=u16(s.ph,(id+1)*38+24);
-        auto name=taggedPresetName(r,e.fromSfz?"SFZ":sourceLabels.at(e.path));
+        auto name=taggedPresetName(r,e.embeddedProject?"":e.fromSfz?"SFZ":sourceLabels.at(e.path));
         name=uniquePresetName(name,e.bank,e.program,usedPresetNames);
         std::fill_n(r.begin(),20,uint8_t(0));std::copy(name.begin(),name.end(),r.begin());
         put16(r,20,uint16_t(e.program));put16(r,22,uint16_t(e.bank));put16(r,24,index16(pb.size()/4));append(ph,r);
@@ -208,4 +209,14 @@ public:
     }
 };
 inline Result exportFile(std::vector<Entry> entries,const Path& temporary,const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr,bool highResolution=true) {return Builder(cancel,progress,highResolution).run(std::move(entries),temporary);}
+
+inline bool isCapacityError(const std::string& message){
+    return message.find("SF2 RIFF size limit exceeded")!=std::string::npos||message.find("SF2 16-bit table index limit exceeded")!=std::string::npos||message.find("table limit exceeded (65535)")!=std::string::npos||message.find("SFZ sample data exceeds RIFF limit")!=std::string::npos||message.find("SFZ audio exceeds RIFF size limit")!=std::string::npos||message.find("SF2 sample data exceeds RIFF limit")!=std::string::npos||message.find("SF2 audio exceeds RIFF size limit")!=std::string::npos;
+}
+struct SplitPart {Path path;std::vector<std::pair<int,int>> addresses;};
+template<class Writer> void splitRanges(const std::vector<std::pair<int,int>>& addresses,size_t first,size_t last,const Path& directory,std::vector<SplitPart>& parts,Writer& writer,const std::atomic<bool>* cancel=nullptr){
+    checkCancel(cancel);require(first<last,"No programs to split");const auto path=directory/("Part_"+std::to_string(parts.size()+1)+".sf2");
+    try{writer(first,last,path);Source verified(path);require(verified.presets.size()==last-first,"Split export lost programs");for(size_t i=first;i<last;++i)require(verified.presets.count(addresses[i])==1,"Split export lost a program address");parts.push_back({path,{addresses.begin()+first,addresses.begin()+last}});}
+    catch(const std::exception& e){std::error_code ec;std::filesystem::remove(path,ec);if(!isCapacityError(e.what()))throw;if(last-first==1)throw std::runtime_error("Bank "+std::to_string(addresses[first].first)+", Program "+std::to_string(addresses[first].second)+" alone exceeds SF2 capacity: "+e.what());const auto mid=first+(last-first)/2;splitRanges(addresses,first,mid,directory,parts,writer,cancel);splitRanges(addresses,mid,last,directory,parts,writer,cancel);}
+}
 }

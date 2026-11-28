@@ -12,7 +12,7 @@
 namespace lsfx::instrument {
 using namespace sf2export;
 constexpr size_t maxZoneMods=1024, maxNativeGenerators=48;
-constexpr size_t maxSamples=16384, maxZones=4096, maxLibraryZones=32768, maxSampleBytes=size_t((std::numeric_limits<int>::max)()), maxHistoryBytes=1024ull*1024*1024;
+constexpr size_t maxSamples=size_t((std::numeric_limits<int>::max)())-1, maxZones=size_t((std::numeric_limits<int>::max)())-1, maxLibraryZones=(std::numeric_limits<size_t>::max)(), maxSampleBytes=size_t((std::numeric_limits<int>::max)()), maxHistoryBytes=1024ull*1024*1024;
 using Blob=std::vector<uint8_t>;
 struct Sample {
     std::string name,extension;
@@ -94,8 +94,8 @@ inline constexpr ZoneParam zoneParams[]={
  {"Root Key","root",&Zone::root,0,127,60,""}, {"Low Key","low",&Zone::low,0,127,0,""}, {"High Key","high",&Zone::high,0,127,127,""},
  {"Low Velocity","lowVel",&Zone::lowVel,1,127,1,""}, {"High Velocity","highVel",&Zone::highVel,1,127,127,""}, {"Level","level",&Zone::level,-14400,4800,0,"0.01 dB"}, {"Pan","pan",&Zone::pan,-100,100,0,"percent"},
  {"Pitch","pitch",&Zone::pitch,-4800,4800,0,"cents"}, {"Key Tracking","keyTrack",&Zone::keyTrack,0,1200,100,"percent"},
- {"Sample Start","startFrame",&Zone::startFrame,0,99999999,0,"frames"}, {"Sample End","endFrame",&Zone::endFrame,-1,99999999,-1,"frames"},
- {"Loop Mode","loopMode",&Zone::loopMode,0,3,0,""}, {"Loop Start","loopStart",&Zone::loopStart,0,99999999,0,"frames"}, {"Loop End","loopEnd",&Zone::loopEnd,-1,99999999,-1,"frames"},
+ {"Sample Start","startFrame",&Zone::startFrame,0,((std::numeric_limits<int>::max)()-1),0,"frames"}, {"Sample End","endFrame",&Zone::endFrame,-1,((std::numeric_limits<int>::max)()-1),-1,"frames"},
+ {"Loop Mode","loopMode",&Zone::loopMode,0,3,0,""}, {"Loop Start","loopStart",&Zone::loopStart,0,((std::numeric_limits<int>::max)()-1),0,"frames"}, {"Loop End","loopEnd",&Zone::loopEnd,-1,((std::numeric_limits<int>::max)()-1),-1,"frames"},
  {"Choke Group","choke",&Zone::choke,0,127,0,""},
  {"Amp Delay","ampDelay",&Zone::ampDelay,0,18000,0,"ms"}, {"Amp Attack","ampAttack",&Zone::ampAttack,0,100000,0,"ms"}, {"Amp Hold","ampHold",&Zone::ampHold,0,18000,0,"ms"}, {"Amp Decay","ampDecay",&Zone::ampDecay,0,100000,0,"ms"}, {"Amp Sustain","ampSustain",&Zone::ampSustain,0,100,100,"percent"}, {"Amp Release","ampRelease",&Zone::ampRelease,0,100000,5,"ms"},
  {"Filter Cutoff","cutoff",&Zone::cutoff,20,19912,19912,"Hz"}, {"Filter Resonance","resonance",&Zone::resonance,0,960,0,"0.1 dB"},
@@ -112,7 +112,7 @@ inline constexpr ZoneParam zoneParams[]={
  {"Filter Type","filterType",&Zone::filterType,0,5,0,"",true}, {"Amp Velocity Tracking","ampVelTrack",&Zone::ampVelTrack,-100,100,100,"percent",true},
  {"Filter Velocity Tracking","filterVelTrack",&Zone::filterVelTrack,-9600,9600,0,"cents",true}, {"Bend Up","bendUp",&Zone::bendUp,-9600,9600,200,"cents",true}, {"Bend Down","bendDown",&Zone::bendDown,-9600,9600,-200,"cents",true},
  {"Pitch Random","pitchRandom",&Zone::pitchRandom,0,9600,0,"cents",true}, {"Amp Random","ampRandom",&Zone::ampRandom,0,240,0,"0.1 dB",true},
- {"Delay Random","delayRandom",&Zone::delayRandom,0,100000,0,"ms",true}, {"Offset Random","offsetRandom",&Zone::offsetRandom,0,99999999,0,"frames",true},
+ {"Delay Random","delayRandom",&Zone::delayRandom,0,100000,0,"ms",true}, {"Offset Random","offsetRandom",&Zone::offsetRandom,0,((std::numeric_limits<int>::max)()-1),0,"frames",true},
  {"Stereo Width","stereoWidth",&Zone::stereoWidth,-100,100,100,"percent",true}, {"Stereo Position","stereoPosition",&Zone::stereoPosition,-100,100,0,"percent",true},
  {"Filter Key Tracking","filterKeyTrack",&Zone::filterKeyTrack,-1200,1200,0,"cents/key",true}, {"Filter Key Center","filterKeyCenter",&Zone::filterKeyCenter,0,127,60,"",true},
  {"Note Polyphony","notePolyphony",&Zone::notePolyphony,0,128,0,"",true}, {"Sustain Switch","sustainSwitch",&Zone::sustainSwitch,0,1,1,"",true}
@@ -334,7 +334,7 @@ inline void writeNew(const Path& path,const void* bytes,size_t size) {
 // order and fingerprint. Small projects keep the existing ZIP format.
 inline constexpr char rawProjectMagic[]="LSFXRAW1";
 inline void writeRawProject(std::ostream& out,const std::string& manifest,const Project& pool){
-    require(!manifest.empty()&&manifest.size()<=128ull*1024*1024,"Invalid large project manifest");
+    require(!manifest.empty()&&manifest.size()<=512ull*1024*1024,"Invalid large project manifest");
     out.write(rawProjectMagic,8);uint64_t n=manifest.size();for(int i=0;i<8;++i)out.put(char((n>>(8*i))&255));
     out.write(manifest.data(),std::streamsize(manifest.size()));require(bool(out),"Cannot write project manifest");
     for(const auto& sample:pool.samples){require(sample.bytes&&!sample.bytes->empty(),"Invalid project sample");
@@ -381,11 +381,11 @@ inline Path exportSFZ(const Project& p,const Path& directory) {
 // deliberately excluded, even when it has uncommitted changes.
 inline PackedLibrary exportPool(const Project& work,const Library& programs){Project empty;empty.format=work.format;empty.name=work.name;require(!programs.empty(),"No saved programs");return packLibrary(empty,programs);}
 template<class DecodeSample>
-inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample,sfzexport::Report* result=nullptr,bool highResolution=true){
+inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample,sfzexport::Report* result=nullptr,bool highResolution=true,const std::atomic<bool>* cancel=nullptr){
     const auto packed=exportPool(work,programs);std::vector<sfzexport::Region> all;std::vector<sfzexport::ProgramSpan> spans;size_t i=1;
     for(const auto& item:programs){auto q=remapProgram(item.second,packed.pool,packed.refs.at(i++));auto rr=regions(q);spans.push_back({item.first.first,item.first.second,q.name,all.size(),rr.size()});all.insert(all.end(),std::make_move_iterator(rr.begin()),std::make_move_iterator(rr.end()));}
     std::map<Path,size_t> indices;for(size_t n=0;n<packed.pool.samples.size();++n)indices.emplace(std::filesystem::u8path(sampleFilename(n,packed.pool.samples[n])),n);
-    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,nullptr,spans,false,highResolution);require(report.regions+report.skipped==all.size(),"Library export lost zones");if(result)*result=std::move(report);else require(report.skipped==0,"Library export would omit zones");
+    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,cancel,spans,false,highResolution);require(report.regions+report.skipped==all.size(),"Library export lost zones");if(result)*result=std::move(report);else require(report.skipped==0,"Library export would omit zones");
 }
 inline Path exportSFZLibrary(const Project& work,const Library& programs,const Path& dir){
     require(work.format==Format::sfz,"Project is not SFZ");const auto packed=exportPool(work,programs);require(std::filesystem::create_directory(dir),"SFZ destination folder already exists; choose a new name");
