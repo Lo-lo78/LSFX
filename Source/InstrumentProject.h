@@ -3,6 +3,7 @@
 // snapshots and offline jobs. Nothing here is called from processBlock.
 #include "SfzSoundFontExport.h"
 #include <memory>
+#include <array>
 #include <optional>
 #include <tuple>
 #include <iomanip>
@@ -10,7 +11,8 @@
 #include <cstring>
 namespace lsfx::instrument {
 using namespace sf2export;
-constexpr size_t maxSamples=16384, maxZones=4096, maxLibraryZones=32768, maxSampleBytes=256ull*1024*1024, maxProjectBytes=1024ull*1024*1024;
+constexpr size_t maxZoneMods=1024, maxNativeGenerators=48;
+constexpr size_t maxSamples=16384, maxZones=4096, maxLibraryZones=32768, maxSampleBytes=size_t((std::numeric_limits<int>::max)()), maxHistoryBytes=1024ull*1024*1024;
 using Blob=std::vector<uint8_t>;
 struct Sample {
     std::string name,extension;
@@ -25,13 +27,29 @@ struct Modulation {
     bool sfz=false;
     bool operator==(const Modulation& m) const {return std::tie(source,destination,amount,secondary,transform,sfz)==std::tie(m.source,m.destination,m.amount,m.secondary,m.transform,m.sfz);}
 };
+// Explicit copies of the ten standard defaults as implemented by FluidSynth 2.4.4.
+// They can be materialized on demand rather than bloating every zone in a bank.
+inline const std::array<Modulation,10> sf2DefaultMods{{
+ {0x502,48,960,0,0,false},{0x102,8,-2400,0xc02,0,false},{13,6,50,0,0,false},
+ {0x81,6,50,0,0,false},{0x587,48,960,0,0,false},{0x28a,17,500,0,0,false},
+ {0x58b,48,960,0,0,false},{0xdb,16,200,0,0,false},{0xdd,15,200,0,0,false},
+ {0x20e,52,12700,16,0,false}}};
 inline bool validCC(int cc){return cc>=1&&cc<=119&&cc!=6&&cc!=32&&cc!=38&&!(cc>=96&&cc<=101);}
-inline bool validSource(int s,bool secondary=false){if(s<0||s>4095||(s>>10)>3)return false;int n=s&127;if(s&128)return validCC(n);return (n==0&&secondary&&s==0)||n==2||n==3||n==10||n==13||n==14||n==16;}
+inline bool validSF2CC(int cc){return cc==96||cc==97||validCC(cc);}
+inline bool validSource(int s,bool secondary=false){if(s<0||s>4095||(s>>10)>3)return false;int n=s&127;if(s&128)return validSF2CC(n);return (n==0&&secondary)||n==2||n==3||n==10||n==13||n==14||n==16;}
 struct ModDestination {int id;const char* key;const char* name;const char* unit;const char* sfzOpcode;double sfzScale;};
 inline constexpr ModDestination modDestinations[]={
  {48,"level","Level (attenuation)","centibels","volume_oncc",.1},
  {17,"pan","Pan","0.1 percent of full span","pan_oncc",.1},
- {52,"pitch","Pitch","cents","pitch_oncc",1},
+ {52,"pitch","Pitch (fine tune)","cents","pitch_oncc",1},
+ {51,"pitch","Coarse Tune","semitones",nullptr,0},
+ {0,"startFrame","Sample Start Offset","frames",nullptr,0},{4,"startFrame","Sample Start Coarse Offset","32768 frames",nullptr,0},
+ {1,"endFrame","Sample End Offset","frames",nullptr,0},{12,"endFrame","Sample End Coarse Offset","32768 frames",nullptr,0},
+ {2,"loopStart","Loop Start Offset","frames",nullptr,0},{45,"loopStart","Loop Start Coarse Offset","32768 frames",nullptr,0},
+ {3,"loopEnd","Loop End Offset","frames",nullptr,0},{50,"loopEnd","Loop End Coarse Offset","32768 frames",nullptr,0},
+ {56,"keyTrack","Key Tracking","cents/key",nullptr,0},
+ {46,"fixedKey","Fixed MIDI Key","MIDI notes",nullptr,0},{47,"fixedVelocity","Fixed Velocity","velocity units",nullptr,0},
+ {54,"loopMode","Sample Mode","units",nullptr,0},{57,"choke","Exclusive Class","units",nullptr,0},{58,"root","Root Key","MIDI notes",nullptr,0},
  {8,"cutoff","Filter Cutoff","cents","cutoff_oncc",1},
  {9,"resonance","Filter Resonance","0.1 dB","resonance_oncc",.1},
  {33,"ampDelay","Amp Delay","timecents",nullptr,0},{34,"ampAttack","Amp Attack","timecents",nullptr,0},{35,"ampHold","Amp Hold","timecents",nullptr,0},{36,"ampDecay","Amp Decay","timecents",nullptr,0},{37,"ampSustain","Amp Sustain (attenuation)","centibels",nullptr,0},{38,"ampRelease","Amp Release","timecents",nullptr,0},
@@ -44,6 +62,8 @@ inline constexpr ModDestination modDestinations[]={
 inline const ModDestination* modDestination(int id){for(const auto& d:modDestinations)if(d.id==id)return &d;return nullptr;}
 inline int sfzAmountLimit(int dest){return dest==48?960:dest==17?1000:dest==9?400:12000;}
 inline bool validMod(const Modulation& m){auto* d=modDestination(m.destination);if(!d||m.amount< -32768||m.amount>32767)return false;return m.sfz?d->sfzOpcode&&std::abs(m.amount)<=sfzAmountLimit(m.destination)&&m.source>=128&&m.source<248&&validCC(m.source-128)&&m.secondary==0&&m.transform==0:validSource(m.source)&&validSource(m.secondary,true)&&(m.transform==0||m.transform==2);}
+// Keep original 16-bit records even if the current synthesizer cannot use them.
+inline bool storedMod(const Modulation& m){return m.sfz?validMod(m):m.source>=0&&m.source<=65535&&m.secondary>=0&&m.secondary<=65535&&m.destination>=0&&m.destination<=65535&&m.transform>=0&&m.transform<=65535&&m.amount>=-32768&&m.amount<=32767;}
 inline bool sameModIdentity(const Modulation& a,const Modulation& b){return a.sfz==b.sfz&&a.source==b.source&&a.destination==b.destination&&a.secondary==b.secondary;}
 struct NativeGenerator { int id=0, value=0, baseline=0; bool operator==(const NativeGenerator& o)const{return std::tie(id,value,baseline)==std::tie(o.id,o.value,o.baseline);} };
 struct Zone {
@@ -64,6 +84,7 @@ struct Zone {
     int bendUp=200,bendDown=-200,pitchRandom=0,ampRandom=0,delayRandom=0,offsetRandom=0;
     int stereoWidth=100,stereoPosition=0,filterKeyTrack=0,filterKeyCenter=60;
     int notePolyphony=0,sustainSwitch=1;
+    int fixedKey=-1,fixedVelocity=-1;
     int lfoPitch=0,ampHoldKey=0,ampDecayKey=0,modHoldKey=0,modDecayKey=0;
 };
 enum class Format {sf2,sfz};
@@ -84,6 +105,7 @@ inline constexpr ZoneParam zoneParams[]={
  {"Mod LFO Pitch","lfoPitch",&Zone::lfoPitch,-12000,12000,0,"cents"},
  {"Amp Hold Key Scaling","ampHoldKey",&Zone::ampHoldKey,-1200,1200,0,"timecents/key",false,true}, {"Amp Decay Key Scaling","ampDecayKey",&Zone::ampDecayKey,-1200,1200,0,"timecents/key",false,true},
  {"Mod Hold Key Scaling","modHoldKey",&Zone::modHoldKey,-1200,1200,0,"timecents/key",false,true}, {"Mod Decay Key Scaling","modDecayKey",&Zone::modDecayKey,-1200,1200,0,"timecents/key",false,true},
+ {"Fixed MIDI Key","fixedKey",&Zone::fixedKey,-1,127,-1,"",false,true},{"Fixed Velocity","fixedVelocity",&Zone::fixedVelocity,-1,127,-1,"",false,true},
  {"Round Robin Length","seqLength",&Zone::seqLength,1,100,1,"",true}, {"Round Robin Position","seqPosition",&Zone::seqPosition,1,100,1,"",true},
  {"Random Low","randomLow",&Zone::randomLow,0,1000,0,"0.1 percent",true}, {"Random High","randomHigh",&Zone::randomHigh,0,1000,1000,"0.1 percent",true},
  {"Trigger","trigger",&Zone::trigger,0,3,0,"",true}, {"Choke Mode","offMode",&Zone::offMode,0,2,0,"",true}, {"Choke Time","offTime",&Zone::offTime,0,100000,6,"ms",true},
@@ -127,14 +149,14 @@ struct Project {
     void validate(bool needZones=false) const {
         require(!name.empty()&&name.size()<=256,"Invalid instrument name");
         require(format==Format::sf2||format==Format::sfz,"Invalid instrument format");
-        require(samples.size()<=maxSamples&&zones.size()<=maxZones&&bytes()<=maxProjectBytes,"Instrument project size limit exceeded");
+        require(samples.size()<=maxSamples&&zones.size()<=maxZones,"Instrument project size limit exceeded");
         require(!needZones||!zones.empty(),"Import or add a zone first");
         for(const auto& s:samples) require(s.bytes&&!s.bytes->empty()&&s.bytes->size()<=maxSampleBytes&&extensionOK(s.extension)&&!s.name.empty()&&s.name.size()<=1024&&s.root>=0&&s.root<=127,"Invalid sample resource");
         for(const auto& z:zones){
-            require(z.mods.size()<=48,"Too many zone modulators");
+            require(z.mods.size()<=maxZoneMods,"Too many zone modulators");
             require(format!=Format::sf2||(z.level>=sf2MinLevel&&z.level<=0),"Invalid SF2 level");
-            require(z.nativeGenerators.size()<=20,"Too many exact SF2 generators");std::set<int> nativeIds;for(const auto& g:z.nativeGenerators){auto member=nativeGeneratorMember(g.id);require(member&&g.value>=-32768&&g.value<=32767&&nativeIds.insert(g.id).second,"Invalid exact SF2 generator");}
-            for(size_t i=0;i<z.mods.size();++i){require(validMod(z.mods[i]),"Invalid modulator");for(size_t j=0;j<i;++j)require(!sameModIdentity(z.mods[i],z.mods[j]),"Duplicate modulator");}
+            require(z.nativeGenerators.size()<=maxNativeGenerators,"Too many exact SF2 generators");std::set<int> nativeIds;for(const auto& g:z.nativeGenerators){auto member=nativeGeneratorMember(g.id);require(member&&g.value>=-32768&&g.value<=32767&&nativeIds.insert(g.id).second,"Invalid exact SF2 generator");}
+            for(size_t i=0;i<z.mods.size();++i){require(storedMod(z.mods[i]),"Invalid modulator");for(size_t j=0;j<i;++j)require(!sameModIdentity(z.mods[i],z.mods[j]),"Duplicate modulator");}
             for(const auto& param:zoneParams)require(z.*param.member>=param.lo&&z.*param.member<=param.hi,"Invalid zone parameter");
             require(z.sample>=0&&size_t(z.sample)<samples.size()&&z.low<=z.high&&z.lowVel<=z.highVel&&z.seqPosition<=z.seqLength&&z.randomLow<=z.randomHigh,"Invalid zone mapping");
             const auto& sample=samples[size_t(z.sample)];if(sample.frames>0){auto fixed=z;clampFrames(fixed,sample,format);require(fixed.startFrame==z.startFrame&&fixed.endFrame==z.endFrame&&fixed.loopStart==z.loopStart&&fixed.loopEnd==z.loopEnd&&fixed.offsetRandom==z.offsetRandom,"Invalid sample or loop bounds");}
@@ -144,7 +166,7 @@ struct Project {
         require(s.bytes&&!s.bytes->empty()&&s.bytes->size()<=maxSampleBytes&&extensionOK(s.extension),"Invalid sample data");
         s.hash=fingerprint(*s.bytes);
         for(size_t i=0;i<samples.size();++i) if(samples[i].hash==s.hash&&samples[i].bytes->size()==s.bytes->size()&&*samples[i].bytes==*s.bytes) return int(i);
-        require(samples.size()<maxSamples&&bytes()<=maxProjectBytes-s.bytes->size(),"Instrument sample memory limit exceeded");
+        require(samples.size()<maxSamples,"Instrument sample count limit exceeded");
         samples.push_back(std::move(s));return int(samples.size()-1);
     }
     void addZones(const std::vector<int>& ids,Mapping mode,int start=60) {
@@ -183,6 +205,10 @@ inline bool sameSound(const Project& a,const Project& b){
 // A project library holds independent editable programs. Audio blobs remain shared.
 using Address=std::pair<int,int>;
 using Library=std::map<Address,Project>;
+inline bool addressInSelection(Address candidate,Address selected,bool bank){return candidate.first==selected.first&&(bank||candidate.second==selected.second);}
+inline size_t librarySlotCount(const Library& programs,Address addr,bool bank){if(!bank)return programs.count(addr);size_t n=0;for(auto it=programs.lower_bound({addr.first,0});it!=programs.end()&&it->first.first==addr.first;++it)++n;return n;}
+inline size_t eraseLibrarySlots(Library& programs,Address addr,bool bank){if(!bank)return programs.erase(addr);auto first=programs.lower_bound({addr.first,0}),last=programs.upper_bound({addr.first,127});const auto n=size_t(std::distance(first,last));programs.erase(first,last);return n;}
+
 // Navigate every MIDI address, including empty slots, without wrapping.
 inline std::optional<Address> adjacentProgram(Address from,int direction,bool bank){
     if(direction==0||from.first<0||from.first>128||from.second<0||from.second>127)return std::nullopt;
@@ -212,10 +238,10 @@ inline std::optional<Address> matchingProgram(const Library& programs,const Proj
 }
 struct PackedLibrary {Project pool;std::vector<std::vector<int>> refs;};
 inline PackedLibrary packLibrary(const Project& draft,const Library& programs){
-    PackedLibrary out;out.pool.format=draft.format;out.pool.name=draft.name;draft.validate();size_t zones=0,bytes=0;
+    PackedLibrary out;out.pool.format=draft.format;out.pool.name=draft.name;draft.validate();size_t zones=0;
     std::map<const Blob*,int> pointers;std::multimap<uint64_t,int> hashes;
-    auto intern=[&](const Sample& sample){auto ptr=pointers.find(sample.bytes.get());if(ptr!=pointers.end())return ptr->second;auto range=hashes.equal_range(sample.hash);for(auto it=range.first;it!=range.second;++it){const auto& other=out.pool.samples[size_t(it->second)];if(other.bytes->size()==sample.bytes->size()&&*other.bytes==*sample.bytes){pointers.emplace(sample.bytes.get(),it->second);return it->second;}}require(out.pool.samples.size()<maxSamples&&sample.bytes->size()<=maxProjectBytes-bytes,"Library sample limit exceeded");int id=int(out.pool.samples.size());out.pool.samples.push_back(sample);bytes+=sample.bytes->size();pointers.emplace(sample.bytes.get(),id);hashes.emplace(sample.hash,id);return id;};
-    auto collect=[&](const Project& q){q.validate();require(q.format==draft.format,"All programs must use the project format");std::vector<int> refs;for(const auto& sample:q.samples)refs.push_back(intern(sample));out.refs.push_back(std::move(refs));};
+    auto intern=[&](const Sample& sample){auto ptr=pointers.find(sample.bytes.get());if(ptr!=pointers.end())return ptr->second;auto range=hashes.equal_range(sample.hash);for(auto it=range.first;it!=range.second;++it){const auto& other=out.pool.samples[size_t(it->second)];if(other.bytes->size()==sample.bytes->size()&&*other.bytes==*sample.bytes){pointers.emplace(sample.bytes.get(),it->second);return it->second;}}require(out.pool.samples.size()<maxSamples,"Library sample limit exceeded");int id=int(out.pool.samples.size());out.pool.samples.push_back(sample);pointers.emplace(sample.bytes.get(),id);hashes.emplace(sample.hash,id);return id;};
+    auto collect=[&](const Project& q){q.validate();std::vector<int> refs;for(const auto& sample:q.samples)refs.push_back(intern(sample));out.refs.push_back(std::move(refs));};
     collect(draft);for(const auto& item:programs){require(item.first.first>=0&&item.first.first<=128&&item.first.second>=0&&item.first.second<=127,"Invalid program address");require(!item.second.zones.empty()&&item.second.zones.size()<=maxLibraryZones-zones,"Library zone limit exceeded");zones+=item.second.zones.size();collect(item.second);}return out;
 }
 inline Project compactProgram(const Project& q){q.validate(true);Project p;p.name=q.name;p.format=q.format;std::map<int,int> ids;for(const auto& z:q.zones){auto it=ids.find(z.sample);if(it==ids.end()){int id=int(p.samples.size());p.samples.push_back(q.samples[size_t(z.sample)]);it=ids.emplace(z.sample,id).first;}auto copy=z;copy.sample=it->second;p.zones.push_back(std::move(copy));}p.validate(true);return p;}
@@ -232,6 +258,8 @@ inline int Zone::* nativeGeneratorMember(int id){switch(id){
 case 17:return &Zone::pan;case 8:return &Zone::cutoff;case 15:return &Zone::chorus;case 16:return &Zone::reverb;
 case 33:return &Zone::ampDelay;case 34:return &Zone::ampAttack;case 35:return &Zone::ampHold;case 36:return &Zone::ampDecay;case 37:return &Zone::ampSustain;case 38:return &Zone::ampRelease;
 case 25:return &Zone::modDelay;case 26:return &Zone::modAttack;case 27:return &Zone::modHold;case 28:return &Zone::modDecay;case 29:return &Zone::modSustain;case 30:return &Zone::modRelease;
+case 46:return &Zone::fixedKey;case 47:return &Zone::fixedVelocity;case 5:return &Zone::lfoPitch;case 6:return &Zone::vibPitch;case 7:return &Zone::envPitch;case 9:return &Zone::resonance;case 10:return &Zone::lfoFilter;case 11:return &Zone::envFilter;case 13:return &Zone::lfoVolume;
+case 31:return &Zone::modHoldKey;case 32:return &Zone::modDecayKey;case 39:return &Zone::ampHoldKey;case 40:return &Zone::ampDecayKey;case 48:return &Zone::level;case 51:case 52:return &Zone::pitch;case 56:return &Zone::keyTrack;
 case 21:return &Zone::lfoDelay;case 22:return &Zone::lfoFreq;case 23:return &Zone::vibDelay;case 24:return &Zone::vibFreq;default:return nullptr;}}
 inline std::map<int,int> activeNativeGenerators(const Zone& z){std::map<int,int> out;for(const auto& g:z.nativeGenerators){auto m=nativeGeneratorMember(g.id);if(m&&z.*m==g.baseline)out.emplace(g.id,g.value);}return out;}
 inline sfzexport::Ops zoneOps(const Zone& z,const std::string& path,Format fmt=Format::sf2) {
@@ -278,54 +306,67 @@ inline sfzexport::Ops zoneOps(const Zone& z,const std::string& path,Format fmt=F
 }
 inline std::vector<sfzexport::Region> regions(const Project& p) {
     p.validate(true);std::vector<sfzexport::Region> r;r.reserve(p.zones.size());
-    for(const auto& z:p.zones){sfzexport::Region reg{zoneOps(z,sampleFilename(size_t(z.sample),p.samples[size_t(z.sample)])),{}};if(p.format==Format::sf2){reg.editorAttenuation=sf2FileAttenuation(z.level);reg.exactGenerators=activeNativeGenerators(z);}for(const auto& m:z.mods)if(!m.sfz)reg.nativeMods.push_back({m.source,m.destination,m.amount,m.secondary,m.transform});r.push_back(std::move(reg));}
+    for(const auto& z:p.zones){sfzexport::Region reg{zoneOps(z,sampleFilename(size_t(z.sample),p.samples[size_t(z.sample)]),p.format),{}};if(p.format==Format::sf2){reg.editorAttenuation=sf2FileAttenuation(z.level);reg.exactGenerators=activeNativeGenerators(z);if(z.fixedKey>=0&&!reg.exactGenerators.count(46))reg.exactGenerators[46]=z.fixedKey;if(z.fixedVelocity>=0&&!reg.exactGenerators.count(47))reg.exactGenerators[47]=z.fixedVelocity;}if(p.format==Format::sf2)for(const auto& m:z.mods)if(!m.sfz)reg.nativeMods.push_back({m.source,m.destination,m.amount,m.secondary,m.transform});if(p.format==Format::sfz&&z.lfoPitch){reg.ops.erase("lfo1_pitch");reg.ops.erase("lfo1_freq");reg.ops.erase("lfo1_delay");reg.ops["lsfx_mod_lfo_pitch"]=std::to_string(z.lfoPitch);reg.ops["lsfx_mod_lfo_freq"]=std::to_string(z.lfoFreq/1000.0);reg.ops["lsfx_mod_lfo_delay"]=std::to_string(z.lfoDelay/1000.0);}r.push_back(std::move(reg));}
     return r;
 }
 inline std::string sfzText(const Project& p,const std::vector<std::string>* names=nullptr) {
     p.validate(true);std::ostringstream out;out<<"// Created with LSFX Instrument Editor\n";
-    for(const auto& z:p.zones) {auto& sample=p.samples[size_t(z.sample)];auto ops=zoneOps(z,names?names->at(size_t(z.sample)):"Samples/"+sampleFilename(size_t(z.sample),sample),Format::sfz);if((z.loopMode==1||z.loopMode==2)&&sample.frames>0)ops["loop_end"]=std::to_string(effectiveLoopEnd(z,sample));out<<"<region> ";for(const auto& kv:ops)out<<kv.first<<'='<<kv.second<<' ';out<<'\n';}
+    for(const auto& z:p.zones) {auto& sample=p.samples[size_t(z.sample)];auto ops=zoneOps(z,names?names->at(size_t(z.sample)):"Samples/"+sampleFilename(size_t(z.sample),sample),Format::sfz);if(p.format==Format::sf2){
+        // SF2 exclusive class is symmetrical, unlike SFZ group/off_by.
+        if(z.choke)ops["off_by"]=std::to_string(z.choke);
+        ops["cutoff"]=std::to_string(z.cutoff);ops["fil_type"]="lpf_2p";ops["resonance"]=std::to_string(z.resonance/10.0);
+        const auto native=activeNativeGenerators(z);if(auto g=native.find(48);g!=native.end())ops["volume"]=std::to_string(-std::clamp(g->second,0,1440)*.04);
+        if(auto g=native.find(37);g!=native.end())ops["ampeg_sustain"]=std::to_string(100*std::pow(10.0,-g->second/200.0));
+        // Approximate simple native linear, unipolar MIDI CC routes; more complex
+        // curves, bipolar routes and secondary sources have no direct equivalent here.
+        for(const auto& m:z.mods)if(!m.sfz&&m.source>=128&&m.source<=255&&m.secondary==0&&m.transform==0){
+            if(const auto* d=modDestination(m.destination);d&&d->sfzOpcode){double scale=d->sfzScale;if(m.destination==48)scale=-.1;else if(m.destination==17)scale=.2;ops[std::string(d->sfzOpcode)+std::to_string(m.source-128)]=std::to_string(m.amount*scale);}}
+        if(z.fixedKey>=0){ops["pitch_keytrack"]="0";ops["tune"]=std::to_string(z.pitch+(z.fixedKey-z.root)*z.keyTrack);}
+        }if((z.loopMode==1||z.loopMode==2)&&sample.frames>0)ops["loop_end"]=std::to_string(effectiveLoopEnd(z,sample));out<<"<region> ";for(const auto& kv:ops)out<<kv.first<<'='<<kv.second<<' ';out<<'\n';}
     return out.str();
-}
-// sfizz's embedded sample header accepts a base64-encoded audio file. Names
-// are private identifiers (not paths); ordinary SFZ export never uses them.
-inline std::string base64Audio(const Blob& data) {
-    static constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;out.reserve((data.size()+2)/3*4);
-    for(size_t i=0;i<data.size();i+=3){const auto left=data.size()-i;const uint32_t v=(uint32_t(data[i])<<16)|(left>1?uint32_t(data[i+1])<<8:0)|(left>2?uint32_t(data[i+2]):0);
-        out+=alphabet[(v>>18)&63];out+=alphabet[(v>>12)&63];out+=left>1?alphabet[(v>>6)&63]:'=';out+=left>2?alphabet[v&63]:'=';}
-    return out;
-}
-inline std::vector<std::string> ramSampleNames(const Project& p){std::vector<std::string> names;names.reserve(p.samples.size());for(size_t i=0;i<p.samples.size();++i)names.push_back("LSFX_"+std::to_string(i)+".wav");return names;}
-inline std::set<int> usedSampleIds(const Project& p){std::set<int> ids;for(const auto& z:p.zones)ids.insert(z.sample);return ids;}
-// Use a known, uncompressed 32-bit float WAV representation for the memory
-// decoder, regardless of original container/codec. The original blob is kept.
-inline Blob ramWave(const sfzexport::Audio& a){
-    require((a.channels==1||a.channels==2)&&a.rate>0&&!a.pcm.empty()&&a.pcm.size()%size_t(a.channels)==0&&a.pcm.size()<=maxProjectBytes/4,"Invalid or oversized preview PCM");
-    Blob b;const auto size=uint32_t(a.pcm.size()*4);b.reserve(size_t(size)+44);
-    auto tag=[&](const char* x){b.insert(b.end(),x,x+4);};
-    tag("RIFF");add32(b,size+36);tag("WAVE");tag("fmt ");add32(b,16);add16(b,3);add16(b,uint16_t(a.channels));add32(b,uint32_t(a.rate));add32(b,uint32_t(a.rate*a.channels*4));add16(b,uint16_t(a.channels*4));add16(b,32);tag("data");add32(b,size);
-    for(float sample:a.pcm){require(std::isfinite(sample),"Invalid sample PCM");uint32_t bits;static_assert(sizeof(bits)==sizeof(sample),"Float32 required");std::memcpy(&bits,&sample,4);add32(b,bits);}return b;
-}
-// Every sfizz loadSfzString call clears its FilePool via clearNonState,
-// including reloads of an identical virtual path. Therefore every document
-// must declare ALL referenced memory samples, exactly once per sample.
-template<class DecodeSample>
-inline std::string sfzMemoryText(const Project& p,DecodeSample decodeSample){
-    p.validate(true);const auto ids=usedSampleIds(p);const auto names=ramSampleNames(p);
-    uint64_t total=0;for(int i:ids){total+=uint64_t(p.samples[size_t(i)].frames)*8;require(total<=maxProjectBytes,"Decoded SFZ preview exceeds 1 GiB RAM limit");}
-    std::string text;
-    for(int i:ids){
-        auto wav=ramWave(decodeSample(p.samples[size_t(i)]));
-        text+="<sample> name="+names[size_t(i)]+" base64data=";text+=base64Audio(wav);text+='\n';
-    }
-    // loadFromRam already loads the complete PCM. No hint_ram_based needed.
-    // In sfizz 1.2.3 that opcode also falls through to hint_stealing.
-    text+="<global>\n";text+=sfzText(p,&names);return text;
 }
 inline void writeNew(const Path& path,const void* bytes,size_t size) {
     require(!std::filesystem::exists(path),"Destination already exists; choose a new name");
     std::ofstream out(path,std::ios::binary);require(bool(out),"Cannot create file");out.write(static_cast<const char*>(bytes),std::streamsize(size));out.close();require(bool(out),"Cannot write file");
 }
+// Large projects use a lossless sequential container rather than exceeding
+// classic ZIP offsets. The manifest is unchanged and gives each sample size,
+// order and fingerprint. Small projects keep the existing ZIP format.
+inline constexpr char rawProjectMagic[]="LSFXRAW1";
+inline void writeRawProject(std::ostream& out,const std::string& manifest,const Project& pool){
+    require(!manifest.empty()&&manifest.size()<=128ull*1024*1024,"Invalid large project manifest");
+    out.write(rawProjectMagic,8);uint64_t n=manifest.size();for(int i=0;i<8;++i)out.put(char((n>>(8*i))&255));
+    out.write(manifest.data(),std::streamsize(manifest.size()));require(bool(out),"Cannot write project manifest");
+    for(const auto& sample:pool.samples){require(sample.bytes&&!sample.bytes->empty(),"Invalid project sample");
+        for(size_t pos=0;pos<sample.bytes->size();){auto count=(std::min)(size_t(1024*1024),sample.bytes->size()-pos);out.write(reinterpret_cast<const char*>(sample.bytes->data()+pos),std::streamsize(count));require(bool(out),"Cannot write project sample");pos+=count;}}
+}
+// A private, disposable playback mirror of immutable project audio. sfizz can
+// use its native decoder and disk streaming rather than an enormous base64
+// document. Only the worker owns this directory; never use a source path.
+class SfzPreviewFiles {
+    Path directory; std::vector<Sample> samples; std::set<int> written;
+public:
+    explicit SfzPreviewFiles(Path dir):directory(std::move(dir)) {
+        require(std::filesystem::create_directory(directory),"Cannot create private SFZ preview directory");
+        try{require(std::filesystem::create_directory(directory/"Samples"),"Cannot create preview Samples folder");}
+        catch(...){std::error_code ec;std::filesystem::remove_all(directory,ec);throw;}
+    }
+    ~SfzPreviewFiles(){std::error_code ec;std::filesystem::remove_all(directory,ec);}
+    SfzPreviewFiles(const SfzPreviewFiles&)=delete; SfzPreviewFiles& operator=(const SfzPreviewFiles&)=delete;
+    Path prepare(const Project& p){
+        p.validate(true);require(p.format==Format::sfz,"Invalid SFZ preview format");
+        if(samples.empty())samples=p.samples;else require(sameSamples(samples,p.samples),"Preview sample set changed");
+        std::set<int> used;for(const auto& z:p.zones)used.insert(z.sample);
+        for(int i:used)if(!written.count(i)){
+            const auto& sample=p.samples[size_t(i)];auto dest=directory/"Samples"/sampleFilename(size_t(i),sample);
+            try{writeNew(dest,sample.bytes->data(),sample.bytes->size());written.insert(i);}
+            catch(...){std::error_code ec;std::filesystem::remove(dest,ec);throw;}
+        }
+        auto dest=directory/"preview.sfz";auto text=sfzText(p);
+        std::ofstream out(dest,std::ios::binary|std::ios::trunc);require(bool(out),"Cannot create SFZ preview definition");
+        out.write(text.data(),std::streamsize(text.size()));out.close();require(bool(out),"Cannot write SFZ preview definition");return dest;
+    }
+};
 // Destination is a NEW directory; only referenced samples are copied.
 inline Path exportSFZ(const Project& p,const Path& directory) {
     p.validate(true);require(std::filesystem::create_directory(directory),"SFZ destination folder already exists; choose a new name");
@@ -340,11 +381,11 @@ inline Path exportSFZ(const Project& p,const Path& directory) {
 // deliberately excluded, even when it has uncommitted changes.
 inline PackedLibrary exportPool(const Project& work,const Library& programs){Project empty;empty.format=work.format;empty.name=work.name;require(!programs.empty(),"No saved programs");return packLibrary(empty,programs);}
 template<class DecodeSample>
-inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample){
-    require(work.format==Format::sf2,"Project is not SF2");const auto packed=exportPool(work,programs);std::vector<sfzexport::Region> all;std::vector<sfzexport::ProgramSpan> spans;size_t i=1;
+inline void writeSF2Library(const Project& work,const Library& programs,std::ostream& out,DecodeSample decodeSample,sfzexport::Report* result=nullptr){
+    const auto packed=exportPool(work,programs);std::vector<sfzexport::Region> all;std::vector<sfzexport::ProgramSpan> spans;size_t i=1;
     for(const auto& item:programs){auto q=remapProgram(item.second,packed.pool,packed.refs.at(i++));auto rr=regions(q);spans.push_back({item.first.first,item.first.second,q.name,all.size(),rr.size()});all.insert(all.end(),std::make_move_iterator(rr.begin()),std::make_move_iterator(rr.end()));}
     std::map<Path,size_t> indices;for(size_t n=0;n<packed.pool.samples.size();++n)indices.emplace(std::filesystem::u8path(sampleFilename(n,packed.pool.samples[n])),n);
-    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,nullptr,spans);require(report.regions==all.size()&&report.skipped==0,"Library export lost zones");
+    sfzexport::Report report;sfzexport::convertRegionsToStream(all,work.name,out,[&](const Path& key){return decodeSample(packed.pool.samples.at(indices.at(key)));},report,nullptr,spans);require(report.regions+report.skipped==all.size(),"Library export lost zones");if(result)*result=std::move(report);else require(report.skipped==0,"Library export would omit zones");
 }
 inline Path exportSFZLibrary(const Project& work,const Library& programs,const Path& dir){
     require(work.format==Format::sfz,"Project is not SFZ");const auto packed=exportPool(work,programs);require(std::filesystem::create_directory(dir),"SFZ destination folder already exists; choose a new name");

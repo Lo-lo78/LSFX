@@ -229,6 +229,12 @@ void testInstrumentEditor(const juce::File& sfz) {
     require(bundle.programs.size()==2&&bundle.programs.at({2,4}).name=="First"&&bundle.programs.at({128,0}).zones[0].low==62,"Library archive lost addresses or mapping");
     require(bundle.draft.samples[0].bytes==bundle.programs.at({2,4}).samples[0].bytes&&bundle.programs.at({2,4}).samples[0].bytes==bundle.programs.at({128,0}).samples[0].bytes,"Archive failed shared resource identity");
     {juce::ZipFile zip(multi);require(zip.getNumEntries()==2,"Archive duplicated original sample");}
+    auto rawArchive=dir.getChildFile("Sequential library.lsfx-instrument");ie::saveProject(second,rawArchive,false,library,true);auto rawBundle=ie::openLibraryProject(rawArchive);
+    auto equalAcrossArchives=[](ie::Project a,const ie::Project& b){if(a.samples.size()!=b.samples.size())return false;for(size_t i=0;i<a.samples.size();++i){if(*a.samples[i].bytes!=*b.samples[i].bytes)return false;a.samples[i].bytes=b.samples[i].bytes;}return ie::sameEditableProgram(a,b);};
+    require(rawBundle.programs.size()==2&&equalAcrossArchives(rawBundle.draft,bundle.draft)&&equalAcrossArchives(rawBundle.programs.at({2,4}),bundle.programs.at({2,4})),"Sequential archive lost program data");
+    require(rawBundle.draft.samples[0].bytes==rawBundle.programs.at({2,4}).samples[0].bytes,"Sequential archive lost shared audio identity");
+    {auto out=rawArchive.createOutputStream();require(bool(out)&&out->setPosition(rawArchive.getSize()-1)&&out->truncate().wasOk(),"Cannot truncate test archive");}
+    bool corruptRefused=false;try{ie::openLibraryProject(rawArchive);}catch(const std::exception&){corruptRefused=true;}require(corruptRefused,"Truncated sequential archive accepted");
     // New project is allowed regardless of dirty state. Detach from disk and
     // erase all editor history without changing the saved archive.
     juce::MemoryBlock archiveBytes;require(multi.loadFileAsData(archiveBytes),"Read saved library before reset");
@@ -256,6 +262,11 @@ void testInstrumentEditor(const juce::File& sfz) {
     auto wholeSfz=ie::importSourceLibrary(sfzCopy.getChildFile(newSfz.getFileName()));require(wholeSfz.programs.size()==1&&wholeSfz.programs.count({0,0}),"whole SFZ library import");
     auto sfzArchive=dir.getChildFile("Imported SFZ.lsfx-instrument");ie::saveProject(wholeSfz.project,sfzArchive,false,wholeSfz.programs);require(sfzCopy.deleteRecursively(),"delete disposable SFZ source copy");wholeSfz={};
     auto sfzReload=ie::openLibraryProject(sfzArchive);require(sfzReload.draft.format==ie::Format::sfz&&sfzReload.programs.at({0,0}).zones.size()==q.zones.size(),"SFZ archive lost mapping");ie::exportLibrary(sfzReload.draft,sfzReload.programs,dir.getChildFile("Offline SFZ.sfz"));
+    auto mixed=wholeReload.programs;ie::storeProgram(mixed,sfzReload.draft,{3,7},false);
+    auto mixedArchive=dir.getChildFile("Mixed.lsfx-instrument");ie::saveProject(sfzReload.draft,mixedArchive,false,mixed,false,ie::Address{3,7});
+    auto mixedReload=ie::openLibraryProject(mixedArchive);require(mixedReload.programs.size()==3&&mixedReload.programs.at({2,4}).format==ie::Format::sf2&&mixedReload.programs.at({3,7}).format==ie::Format::sfz&&mixedReload.activeAddress==ie::Address{3,7},"Mixed project persistence failed");
+    lsfx::sfzexport::Report mixedReport;auto mixedFont=ie::exportLibrary(mixedReload.draft,mixedReload.programs,dir.getChildFile("Mixed.sf2"),false,&mixedReport);{lsfx::sf2export::Source font(ie::pathOf(mixedFont));require(font.presets.size()==3&&font.presets.count({3,7}),"Mixed library conversion lost program");}
+    auto singleFromSf2=ie::exportInstrument(mixedReload.programs.at({2,4}),dir.getChildFile("Single from SF2.sfz"));require(singleFromSf2.existsAsFile()&&singleFromSf2.getParentDirectory().getChildFile("Samples").isDirectory(),"Single SF2 to SFZ export failed");
     const auto originalExport=multiSf2.getSize();require(originalExport>0,"Initial library export missing");
     juce::MemoryBlock originalBytes;require(multiSf2.loadFileAsData(originalBytes),"Cannot read initial export");
     auto unchanged=[&]{juce::MemoryBlock bytes;return multiSf2.loadFileAsData(bytes)&&bytes==originalBytes;};

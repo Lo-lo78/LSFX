@@ -126,6 +126,7 @@ endif()
 
 # TEST34: portable instrument editor model and region writer.
 add_executable(LSFXInstrumentProjectTest Tests/InstrumentProjectTest.cpp)
+add_executable(LSFXInstrumentLargeSampleTest Tests/InstrumentLargeSampleTest.cpp)
 
 # TEST36: real native virtual-preset rendering without the host or JUCE.
 add_executable(LSFXFluidEditorBankTest Tests/FluidEditorBankTest.cpp)

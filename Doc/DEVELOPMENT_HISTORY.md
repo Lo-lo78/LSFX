@@ -231,3 +231,19 @@ TEST32 validated by the user. Bank and Program navigation now uses eight rows pe
 ## 0.99.3 TEST47
 
 SF2 loop bounds follow native FluidSynth repairs; Alt+O batches SFZ files into the first free standard map addresses, preserving existing entries.
+
+## 0.99.3 TEST48
+
+F1 exposes all project bank/program addresses with empty-slot editing; F6 Delete clears one program or an entire bank with confirmation and retains focus.
+
+## TEST49 — Extended native SF2 modulation
+
+Expanded F3/F4/F5 destinations, fixed MIDI key/velocity, contextual explicit standard defaults, preservation of additional native generator precision and nonstandard modulation records, larger model limits. See current README and TESTING.
+
+## TEST50 — Large editable libraries
+
+Removed aggregate sample/preview byte caps; native sfizz playback through private temporary project sample copies, additional-history-only budget, lossless sequential large project container, and large sample pool regression.
+
+## TEST51 — Mixed editor libraries
+
+Per-program native format, version 5 archive with working address, independent single-instrument disk import, mixed SF2 library export and individual SFZ export. Cross-format conversion warnings, native overwrite and focus restoration.

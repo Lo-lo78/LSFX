@@ -15,7 +15,7 @@ namespace lsfx::instrument {
 struct PreviewEngine {
     fluid_settings_t* settings=nullptr;fluid_synth_t* fluid=nullptr;sfizz_synth_t* sfz=nullptr;
     std::unique_ptr<FluidEditorBank> bank;
-    std::vector<Sample> sfzSources;std::string definition;juce::String virtualPath;double rate=44100;bool raw=false;
+    std::vector<Sample> sfzSources;std::string definition;std::unique_ptr<SfzPreviewFiles> sfzFiles;double rate=44100;bool raw=false;
     sfzexport::Audio rawAudio;double rawPosition=0;bool rawPlaying=false;
     ~PreviewEngine(){if(sfz)sfizz_free(sfz);if(fluid)delete_fluid_synth(fluid);if(settings)delete_fluid_settings(settings);}
     void noteOn(int key,int vel){if(raw){rawPosition=0;rawPlaying=true;return;}if(fluid)fluid_synth_noteon(fluid,0,key,vel);else if(sfz)sfizz_send_note_on(sfz,0,key,vel);}
@@ -36,11 +36,9 @@ struct PreviewEngine {
         if(fluid)fluid_synth_write_float(fluid,n,l,0,1,r,0,1);else if(sfz){float* out[]={l,r};sfizz_render_block(sfz,out,2,n);}off+=n;}}
     bool sfzMatches(const Project& p) const{return sfz&&sameSamples(sfzSources,p.samples);}
     void reloadSFZ(const Project& p){
-        juce::AudioFormatManager formats;formats.registerBasicFormats();
-        // Self-contained on every reload: sfizz 1.2.3 clears its sample pool
-        // even for the same virtual path. Do not rely on old embedded IDs.
-        auto text=sfzMemoryText(p,[&](const Sample& sample){return decode(formats,sample);});
-        require(sfizz_load_string(sfz,virtualPath.toRawUTF8(),text.c_str()),"Cannot load SFZ editor preview");
+        if(!sfzFiles)sfzFiles=std::make_unique<SfzPreviewFiles>(pathOf(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("LSFX-Preview-"+juce::Uuid().toString())));
+        auto file=fileOf(sfzFiles->prepare(p));
+        require(sfizz_load_file(sfz,file.getFullPathName().toRawUTF8()),"Cannot load SFZ editor preview");
         require(sfizz_get_num_regions(sfz)==int(p.zones.size()),"SFZ preview lost a region");
         sfzSources=p.samples;definition=sfzText(p);
     }
@@ -60,10 +58,9 @@ struct PreviewEngine {
             fluid_synth_cc(e->fluid,0,7,100);fluid_synth_cc(e->fluid,0,11,127);
         }else{
             // Reuse the inactive sfizz instance, not its cleared sample pool.
-            // The new document includes all required audio; no files are created.
+            // Native sfizz loading from the private sample mirror.
             if(standby&&standby->sfzMatches(p)&&std::abs(standby->rate-rate)<.01)e=std::move(standby);
-            else {standby.reset();e->sfz=sfizz_create_synth();require(e->sfz,"Cannot create SFZ editor preview");sfizz_set_sample_rate(e->sfz,float(rate));sfizz_set_samples_per_block(e->sfz,1024);sfizz_set_num_voices(e->sfz,256);
-                e->virtualPath=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("LSFX-RAM-"+juce::Uuid().toString()+".sfz").getFullPathName();}
+            else {standby.reset();e->sfz=sfizz_create_synth();require(e->sfz,"Cannot create SFZ editor preview");sfizz_set_sample_rate(e->sfz,float(rate));sfizz_set_samples_per_block(e->sfz,1024);sfizz_set_num_voices(e->sfz,256);}
             e->reloadSFZ(p);
         }
         return e;
@@ -137,19 +134,20 @@ private:
             if(p&&raw<0){std::lock_guard<std::mutex> a(audioMutex);if(live&&live->raw&&parked){live.swap(parked);}}
 }
         if(!p||p->format!=Format::sfz||p->zones.empty())standby.reset();std::unique_ptr<PreviewEngine> next;juce::String result="Preview: import samples";
-        try{if(p&&(raw>=0||!p->zones.empty())){next=PreviewEngine::build(std::move(*p),r,raw,standby);result=raw>=0?"Preview: sample audition":"Preview: ready, play MIDI";}}catch(const std::exception& e){result=juce::String("Preview error: ")+juce::String::fromUTF8(e.what());}catch(...){result="Preview error: cannot build instrument";}
-        std::unique_ptr<PreviewEngine> retired;
+        try{if(p&&(raw>=0||!p->zones.empty())){next=PreviewEngine::build(std::move(*p),r,raw,standby);result=raw>=0?"Preview: sample audition":"Preview: ready, play MIDI";}}catch(const std::bad_alloc&){result="Preview error: Not enough available RAM";}catch(const std::exception& e){result=juce::String("Preview error: ")+juce::String::fromUTF8(e.what());}catch(...){result="Preview error: cannot build instrument";}
+        std::unique_ptr<PreviewEngine> retired;bool keepOldSFZ=false;
         {std::lock_guard<std::mutex> g(requestMutex);if(stopping)return;if(serial!=wanted.load()){if(next&&next->sfz)standby=std::move(next);continue;}
             {std::lock_guard<std::mutex> a(audioMutex);
                 if(next&&next->raw&&live&&!live->raw){live->stop();retired.swap(parked);parked.swap(live);}
                 else if(!next||!next->raw){retired.swap(parked);}
-                if(next||!result.startsWith("Preview error")){live.swap(next);}rawEnded.store(false);published.store(serial);
+                if(next||!result.startsWith("Preview error")){live.swap(next);}
+                keepOldSFZ=next&&next->sfz&&live&&live->sfz&&sameSamples(next->sfzSources,live->sfzSources);rawEnded.store(false);published.store(serial);
             }status=result;
             }
 
-        // Retired SFZ engine is a standby. Reload its complete embedded document
+        // Retired SFZ engine is a standby. Reload its native SFZ definition
         // on the worker without touching the live pool.
-        if(next&&next->sfz){next->stop();standby=std::move(next);}
+        if(keepOldSFZ){next->stop();standby=std::move(next);}
     }}
 };
 }
