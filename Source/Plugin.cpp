@@ -40,11 +40,13 @@ extern "C" int lsfx_fluid_channel_dry(fluid_synth_t*,int,int);
 namespace {
 lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,const lsfx::sf2export::Path& path,const std::atomic<bool>* cancel) {
     auto sampleFile=juce::File(juce::String::fromUTF8(path.u8string().c_str()));
+    if(!sampleFile.existsAsFile())throw lsfx::sfzexport::SampleUnavailable("SFZ sample not found");
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(sampleFile));
-    if(!reader) throw std::runtime_error("Cannot decode SFZ sample: "+path.u8string());
+    if(!reader) throw lsfx::sfzexport::SampleUnavailable("Cannot decode SFZ sample");
     lsfx::sfzexport::Audio a;
-    if(reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->lengthInSamples>100000000)
-        throw std::runtime_error("Unsupported SFZ sample length or channel count: "+path.u8string());
+    if(reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0)
+        throw lsfx::sfzexport::SampleUnavailable("Unsupported SFZ sample channel count or empty audio");
+    if(reader->lengthInSamples>100000000)throw std::runtime_error("SFZ sample exceeds supported frame limit: "+path.u8string());
     a.channels=int(reader->numChannels); a.rate=int(reader->sampleRate);
     const auto& meta=reader->metadataValues;
     a.root=meta.getValue("MidiUnityNote","60").getIntValue();
@@ -57,14 +59,14 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     for(juce::int64 pos=0;pos<reader->lengthInSamples;) {
         lsfx::sf2export::checkCancel(cancel);
         int n=int(std::min<juce::int64>(32768,reader->lengthInSamples-pos));
-        if(!reader->read(&block,0,n,pos,true,a.channels==2)) throw std::runtime_error("Cannot read SFZ audio sample");
+        if(!reader->read(&block,0,n,pos,true,a.channels==2)) throw lsfx::sfzexport::SampleUnavailable("Cannot read SFZ audio sample");
         for(int i=0;i<n;++i)for(int ch=0;ch<a.channels;++ch)a.pcm[size_t(pos+i)*size_t(a.channels)+size_t(ch)]=block.getSample(ch,i);
         pos+=n;
     }
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST51";
+constexpr auto lsfxVersion="0.99.3 TEST52";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -1515,7 +1517,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST51":"LSFX 0.99.3 TEST51 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST52":"LSFX 0.99.3 TEST52 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1733,7 +1735,8 @@ private:
     juce::Rectangle<int> noteArea;
     Keyed<juce::TextButton> exportButton{"Export SoundFont"},instrumentButton{"Instrument Editor"};
     std::unique_ptr<InstrumentEditorPanel> instrumentPanel;
-    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message;};
+    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message,report;};
+    juce::String lastExportReport;
     std::shared_ptr<ExportJob> exportJob;
     std::thread exportThread;
     int exportProgressShown=-1;
@@ -2603,7 +2606,7 @@ private:
         const auto code=k.getKeyCode();const auto mods=k.getModifiers();const bool ctrl=mods.isCtrlDown()||mods.isCommandDown();
         const auto ch=juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(code));
         if(code==juce::KeyPress::escapeKey) {cancelPanel();return true;}
-        if(panelMode==Panel::exportProgress) {if(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)cancelPanel();return true;}
+        if(panelMode==Panel::exportProgress) {if(!exportJob&&lastExportReport.isNotEmpty()){if(ctrl&&ch=='c'){juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");return true;}if(code==juce::KeyPress::tabKey){focus(panelOK.hasKeyboardFocus(true)?static_cast<juce::Component&>(panelCancel):static_cast<juce::Component&>(panelOK));return true;}if((code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)&&panelOK.hasKeyboardFocus(true)){juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");return true;}}if(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)cancelPanel();return true;}
         if(panelMode==Panel::source) {
             if(code==juce::KeyPress::tabKey) {focus(presetList.hasKeyboardFocus(true)?static_cast<juce::Component&>(panelCancel):static_cast<juce::Component&>(presetList));return true;}
             if(code==juce::KeyPress::returnKey) {if(panelCancel.hasKeyboardFocus(true))cancelPanel();else activateSource(presetList.getSelectedRow());return true;}
@@ -2814,7 +2817,7 @@ private:
     }
     static lsfx::sf2export::Path exportPath(const juce::File& f) {return std::filesystem::u8path(f.getFullPathName().toRawUTF8());}
     void exportMessage(const juce::String& text,int from) {
-        hideMainForPanel(); hidePanelControls(); panelMode=Panel::exportProgress; panelReturn=from;
+        lastExportReport.clear();hideMainForPanel(); hidePanelControls(); panelMode=Panel::exportProgress; panelReturn=from;
         setPanelLabel(text); panelCancel.setButtonText("OK"); panelCancel.setTitle("OK"); panelCancel.setDescription(text);
         panelLabel.setVisible(true); panelCancel.setVisible(true); resized(); repaint(); focus(panelCancel); announce(text);
         juce::Component::SafePointer<Editor> safe(this);
@@ -2852,7 +2855,7 @@ private:
         for(const auto& p:entries) {std::error_code ec;if(destination==p.path||std::filesystem::equivalent(destination,p.path,ec)) {exportMessage("Cannot overwrite a source SoundFont. Choose a new filename.",from);return;}}
         rememberSetting("exportDirectory",file.getParentDirectory().getFullPathName());
         if(exportThread.joinable()) exportThread.join();
-        auto job=std::make_shared<ExportJob>(); exportJob=job;exportProgressShown=-1;
+        lastExportReport.clear();auto job=std::make_shared<ExportJob>(); exportJob=job;exportProgressShown=-1;
         hideMainForPanel(); hidePanelControls();panelMode=Panel::exportProgress;panelReturn=from;
         setPanelLabel("Exporting SoundFont, 0 percent"); panelCancel.setButtonText("Cancel"); panelCancel.setTitle("Cancel"); panelCancel.setDescription("Cancels SoundFont export");
         panelLabel.setVisible(true);panelCancel.setVisible(true);resized();repaint();focus(panelCancel);announce(panelLabel.getText());
@@ -2863,30 +2866,38 @@ private:
                 juce::AudioFormatManager formats; formats.registerBasicFormats();
                 lsfx::sfzexport::Decode decode=[&](const lsfx::sf2export::Path& path) {return decodeSfzExportSample(formats,path,&job->cancel);};
                 std::map<lsfx::sf2export::Path,std::unique_ptr<juce::TemporaryFile>> converted;
-                size_t convertedRegions=0,skippedRegions=0;
-                std::set<std::string> warnings;
+                size_t convertedRegions=0,skippedRegions=0,unavailableRegions=0;
+                std::map<lsfx::sf2export::Path,lsfx::sfzexport::Report> sourceReports;std::set<lsfx::sf2export::Path> emptySources;std::vector<lsfx::sf2export::Entry> playable;
                 for(auto& entry:entries) {
                     lsfx::sf2export::checkCancel(&job->cancel);
-                    if(lsfx::sfzexport::lower(entry.path.extension().u8string())!=".sfz") continue;
+                    if(lsfx::sfzexport::lower(entry.path.extension().u8string())!=".sfz") {playable.push_back(entry);continue;}
+                    const auto sourcePath=entry.path;
                     auto it=converted.find(entry.path);
-                    if(it==converted.end()) {
+                    if(it==converted.end()&&!emptySources.count(sourcePath)) {
                         auto intermediate=std::make_unique<juce::TemporaryFile>(juce::String(".sf2"));
                         lsfx::sfzexport::Report report;
                         try {lsfx::sfzexport::convert(entry.path,exportPath(intermediate->getFile()),decode,report,&job->cancel);}
+                        catch(const lsfx::sfzexport::NoSampleRegions&) {emptySources.insert(sourcePath);}
                         catch(const std::exception& error) {throw std::runtime_error(entry.path.u8string()+": "+error.what());}
-                        convertedRegions+=report.regions; skippedRegions+=report.skipped;
-                        warnings.insert(report.warnings.begin(),report.warnings.end());
-                        it=converted.emplace(entry.path,std::move(intermediate)).first;
+                        convertedRegions+=report.regions; skippedRegions+=report.skipped; unavailableRegions+=report.sampleSkipped;
+                        sourceReports.emplace(sourcePath,std::move(report));
+                        if(!emptySources.count(sourcePath))it=converted.emplace(sourcePath,std::move(intermediate)).first;
                     }
-                    entry.fromSfz=true; entry.path=exportPath(it->second->getFile()); entry.sourceBank=0; entry.sourceProgram=0;
+                    const auto& report=sourceReports.at(sourcePath);
+                    if(!report.warnings.empty()||emptySources.count(sourcePath)){job->report+="Bank "+juce::String(entry.bank)+", Program "+juce::String(entry.program)+": "+juce::String::fromUTF8(sourcePath.u8string().c_str())+"\n";if(emptySources.count(sourcePath))job->report+="No playable samples; program omitted.\n";for(const auto& w:report.warnings)job->report+=juce::String::fromUTF8(w.c_str())+"\n";job->report+="\n";}
+                    if(emptySources.count(sourcePath))continue;
+                    entry.fromSfz=true; entry.path=exportPath(it->second->getFile()); entry.sourceBank=0; entry.sourceProgram=0;playable.push_back(entry);
                 }
-                auto result=lsfx::sf2export::exportFile(std::move(entries),exportPath(temp.getFile()),&job->cancel,&job->progress);
+                if(playable.empty())throw std::runtime_error("No playable programs remain. Nothing was exported.");
+                const auto omittedPrograms=entries.size()-playable.size();
+                auto result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress);
                 lsfx::sf2export::checkCancel(&job->cancel);
                 if(!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Unable to replace destination file");
                 job->message="SoundFont export completed. Presets: "+juce::String(static_cast<juce::int64>(result.presets))+", instruments: "+juce::String(static_cast<juce::int64>(result.instruments))+", samples: "+juce::String(static_cast<juce::int64>(result.samples))+", sources: "+juce::String(static_cast<juce::int64>(result.sources))+", size: "+juce::String(double(result.bytes)/1000000.0,2)+" MB.";
-                if(!converted.empty()) {
+                if(!converted.empty()||!emptySources.empty()) {
                     job->message+=" SFZ sources: "+juce::String(static_cast<juce::int64>(converted.size()))+", converted regions: "+juce::String(static_cast<juce::int64>(convertedRegions))+", omitted regions: "+juce::String(static_cast<juce::int64>(skippedRegions))+". SFZ conversion is approximate.";
-                    if(!warnings.empty()) {job->message+=" Conversion warnings: ";for(const auto& warning:warnings)job->message+=juce::String::fromUTF8(warning.c_str())+"; ";}
+                    if(unavailableRegions)job->message+=" Regions omitted due to unavailable samples: "+juce::String(static_cast<juce::int64>(unavailableRegions))+".";
+                    if(omittedPrograms)job->message+=" Programs omitted: "+juce::String(static_cast<juce::int64>(omittedPrograms))+".";
                 }
             } catch(const std::exception& e) {job->message=job->cancel.load()?juce::String("SoundFont export cancelled."):juce::String("SoundFont export failed: ")+juce::String::fromUTF8(e.what());}
             catch(...) {job->message="SoundFont export failed.";}
@@ -2900,8 +2911,8 @@ private:
         if(!exportJob)return;
         if(exportJob->done.load()) {
             if(exportThread.joinable())exportThread.join();
-            auto text=exportJob->message;exportJob.reset();
-            if(panelMode==Panel::exportProgress) {setPanelLabel(text);panelCancel.setButtonText("OK");panelCancel.setTitle("OK");panelCancel.setDescription(text);if(hasKeyboardFocus(true)) {focus(panelCancel);announce(text);}}
+            auto text=exportJob->message;lastExportReport=exportJob->report;exportJob.reset();if(lastExportReport.isNotEmpty())text+=" Press Control+C or Tab to Copy report for details.";
+            if(panelMode==Panel::exportProgress) {if(lastExportReport.isNotEmpty()){panelOK.setButtonText("Copy report");panelOK.setTitle("Copy report");panelOK.setVisible(true);panelAction=[this]{juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");};resized();}setPanelLabel(text);panelCancel.setButtonText("OK");panelCancel.setTitle("OK");panelCancel.setDescription(text);if(hasKeyboardFocus(true)) {focus(panelCancel);announce(text);}}
         } else if(!exportJob->cancel.load()) {
             int p=exportJob->progress.load();if(p/10!=exportProgressShown/10||exportProgressShown<0) {exportProgressShown=p;setPanelLabel("Exporting SoundFont, "+juce::String(p)+" percent");}
         }

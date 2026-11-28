@@ -247,3 +247,7 @@ Removed aggregate sample/preview byte caps; native sfizz playback through privat
 ## TEST51 — Mixed editor libraries
 
 Per-program native format, version 5 archive with working address, independent single-instrument disk import, mixed SF2 library export and individual SFZ export. Cross-format conversion warnings, native overwrite and focus restoration.
+
+## TEST52 — Recoverable SFZ sample errors
+
+Partial source conversion and editable import skip only typed external sample failures, preserving playable regions and program addresses; accessible copyable diagnostics, no source modification.

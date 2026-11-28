@@ -1,3 +1,9 @@
+# TEST52 — Recoverable SFZ sample errors
+
+- Local portable SfzSoundFontExportTest passed: missing/undecodable samples omitted per zone; valid regions before/after failures preserved, repeated missing paths cached, no playable regions distinguished from fatal errors, map addresses preserved across assembly, cancellation and existing regression tests passed.
+- Local portable InstrumentProjectTest passed: partial SFZ import retains valid key mapping and diagnostics and does not retry missing sample paths; existing SF2/SFZ model tests pass. Tests use synthetic reader callbacks, not Windows JUCE decoding or sfizz.
+- Manual Windows/NVDA: open multiple SFZs including one with a missing referenced WAV and one with no remaining playable zones. Alt+E export to a new SF2; verify successful partial export, unchanged bank/program addresses, missing note silence, counts and Tab/Copy report or Ctrl+C, and OK returns focus. If all programs are unavailable verify existing destination stays intact. Repeat F1 Import instrument/Import library and Alt+T loaded SFZ import, Ctrl+Shift+C during the warning, confirm and check valid zones in F2/F3, then save independently. Check cancellation, original files unchanged, overwrite confirmation, and completely unavailable import leaves the existing draft intact. Full Windows compilation, decoder behavior and NVDA not tested locally.
+
 # TEST51 — Mixed native-format projects and independent exports
 
 - Local portable InstrumentProjectTest passed: mixed SF2/SFZ store, shared sample deduplication, working format on address changes, positive SFZ gain and native CC mapping retained, mixed SF2 export preserving bank/program addresses and source model, single SF2-to-SFZ package without CSV, plus prior regressions.

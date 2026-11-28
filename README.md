@@ -1,8 +1,12 @@
-# LSFX 0.99.3 TEST51
+# LSFX 0.99.3 TEST52
 
 28 November 2026 · Windows x64 VST3 · Lo-lo
 
 LSFX is an accessible multitimbral SF2/SFZ instrument for REAPER. Its defining feature is a fully editable MIDI bank/program map combining complete SoundFont banks, individual SF2 presets and SFZ instruments from multiple sources. Save the entire hybrid map as an LSFX preset or export it as a standalone SoundFont. Sixteen independent MIDI channels, 64 stereo audio outputs (Main 1/2 and 63 auxiliary pairs 3/4–127/128), 16 stereo parallel compressors, channel gains, SFZ program-specific gain, shared Main effects and keyboard/screen-reader navigation make it a flexible mixing instrument.
+
+## TEST52 — Partial SFZ export and import with unavailable samples
+
+Alt+E continues converting a sampled SFZ if an individual external sample is missing, unreadable or cannot be decoded by the export reader. Only the affected region is omitted; remaining regions and other mapped programs keep their original MIDI addresses. Repeated failed paths are not reopened within the same source. If no convertible sampled regions remain because of unavailable audio, that source's mapped programs are omitted without compacting the map. If no playable programs remain, export fails and preserves the previous destination. The completion panel announces counts and offers Copy report (Tab, Enter, or Ctrl+C), including bank/program, SFZ path, sample path, key and velocity ranges, and conversion limitations. Counts of regions refer to unique SFZ sources. The F1/Alt+T editable SFZ import uses the same recoverable sample-error policy, retains its confirmation for partial import, and offers Ctrl+Shift+C to copy the latest full import report. A completely unavailable instrument does not replace the current project. Sources are not written or automatically substituted. Structural/parser, memory, frame/table and destination errors remain fatal; the decoders are still separate from sfizz, and exact playback equivalence is not guaranteed. Existing in-memory library export validation remains unchanged.
 
 ## TEST51 — Mixed native-format instrument projects
 

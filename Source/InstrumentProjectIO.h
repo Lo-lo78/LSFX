@@ -26,16 +26,18 @@ inline int inferRoot(const juce::AudioFormatReader& reader,const juce::String& n
     if(std::regex_search(text,m,notePattern)){try{auto n=sfzexport::key(m[2].str());if(n>=0&&n<=127)return n;}catch(...) {}}
     return 60;
 }
-inline Sample importSample(juce::AudioFormatManager& formats,const juce::File& f) {
-    auto ext=ss(f.getFileExtension().substring(1).toLowerCase());require(extensionOK(ext),"Only WAV, AIFF and FLAC samples are supported");
-    auto stream=f.createInputStream();require(bool(stream),"Cannot open sample");require(f.getSize()>0&&uint64_t(f.getSize())<=maxSampleBytes,"Sample file exceeds supported single-file size");auto b=readBlob(*stream,f.getSize(),maxSampleBytes);
-    auto reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
+inline Sample importSample(juce::AudioFormatManager& formats,const juce::File& f,bool externalSFZ=false) {
+    if(externalSFZ&&!f.existsAsFile())throw sfzexport::SampleUnavailable("SFZ sample not found");
+    auto ext=ss(f.getFileExtension().substring(1).toLowerCase());if(externalSFZ&&!extensionOK(ext))throw sfzexport::SampleUnavailable("Unsupported SFZ sample file format");require(extensionOK(ext),"Only WAV, AIFF and FLAC samples are supported");
+    auto stream=f.createInputStream();if(externalSFZ&&!stream)throw sfzexport::SampleUnavailable("Cannot open SFZ sample");require(bool(stream),"Cannot open sample");if(externalSFZ&&f.getSize()<=0)throw sfzexport::SampleUnavailable("Empty SFZ sample file");require(f.getSize()>0&&uint64_t(f.getSize())<=maxSampleBytes,"Sample file exceeds supported single-file size");std::shared_ptr<Blob> b;try{b=readBlob(*stream,f.getSize(),maxSampleBytes);}catch(const std::runtime_error&){if(externalSFZ)throw sfzexport::SampleUnavailable("Cannot read SFZ sample");throw;}
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    if(externalSFZ){reader.reset(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b->data(),b->size(),false)));if(!reader||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->sampleRate<400||reader->sampleRate>384000)throw sfzexport::SampleUnavailable("Cannot decode SFZ sample or unsupported audio format");require(reader->lengthInSamples<=100000000,"SFZ sample exceeds supported frame limit");}else reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
 }
 inline SourceImport importLoadedSource(const juce::File& file,int bank,int program) {
     if(file.hasFileExtension("sf2"))return importSF2Program(pathOf(file),bank,program);
     require(file.hasFileExtension("sfz"),"Unsupported instrument source");
     juce::AudioFormatManager formats;formats.registerBasicFormats();
-    return importSFZProgram(pathOf(file),[&](const Path& path){ImportedAudio a;a.sample=importSample(formats,fileOf(path));auto reader=readerFor(formats,*a.sample.bytes);const auto& m=reader->metadataValues;
+    return importSFZProgram(pathOf(file),[&](const Path& path){ImportedAudio a;a.sample=importSample(formats,fileOf(path),true);auto reader=readerFor(formats,*a.sample.bytes);const auto& m=reader->metadataValues;
         if(m.getValue("NumSampleLoops","0").getIntValue()>0){auto start=m.getValue("Loop0Start","-1").getLargeIntValue(),end=m.getValue("Loop0End","-1").getLargeIntValue();if(start>=0&&end>=start&&end<a.sample.frames){a.loopStart=int(start);a.loopEnd=int(end);}}
         return a;});
 }
