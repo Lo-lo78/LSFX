@@ -1,8 +1,14 @@
-# LSFX 0.99.3 TEST46
+# LSFX 0.99.3 TEST47
 
 28 November 2026 · Windows x64 VST3 · Lo-lo
 
 LSFX is an accessible multitimbral SF2/SFZ instrument for REAPER. Its defining feature is a fully editable MIDI bank/program map combining complete SoundFont banks, individual SF2 presets and SFZ instruments from multiple sources. Save the entire hybrid map as an LSFX preset or export it as a standalone SoundFont. Sixteen independent MIDI channels, 64 stereo audio outputs (Main 1/2 and 63 auxiliary pairs 3/4–127/128), 16 stereo parallel compressors, channel gains, SFZ program-specific gain, shared Main effects and keyboard/screen-reader navigation make it a flexible mixing instrument.
+
+## TEST47 — SF2 loop compatibility and Alt+O multi-SFZ opening
+
+The editable SF2 importer follows FluidSynth 2.4.4's header and voice loop handling: inverted points are reordered, invalid indices are bounded to valid sample data, and loops shorter than two frames are disabled. The editable SF2 loop may lie outside the zone's trimmed playback interval, as in the main synth. Export preserves the necessary sample span and playback offsets for such loops. Source bytes are never changed during import. This removes the `Invalid SF2 loop bounds` abort in both single-program and full-library editor imports; other unsupported features and invalid file structures can still prevent import. SFZ editor loop bounds retain their existing handling.
+
+Alt+O in the main window now allows multi-file selection. SFZ-only selections append to the current map, filling the earliest free address in order 000/000 through 128/127 (16,512 slots). Existing entries are not overwritten. The native dialog's returned order determines assignment order. A full map reports the omitted count (or refuses the request if no slot is free). A batch loads as one transaction; a failed SFZ load retains the old map. An SF2 selection replaces the main map with just the last SF2 returned by the dialog; if SF2 and SFZ files are mixed in one selection, only that SF2 is opened and a message asks the user to select SFZ files separately to append. Normal Alt+K/Alt+P explicit mapping and the F1 editor source dialog are unchanged. Actual capacity depends on source sizes and available RAM; the engine still preloads each distinct SFZ. No project/archive format change.
 
 ## TEST46 — Navigate empty and occupied editor addresses
 
@@ -83,7 +89,7 @@ In the Windows distribution both HTML guides are included in the Doc folder next
 
 ## Essential commands
 
-Alt+O opens a source and replaces the map; Alt+K selects a bank (Enter imports an SF2 bank); Alt+P selects a program (Enter imports SF2/SFZ); Delete clears the selected bank/program after confirmation. Alt+M selects MIDI channel; Alt+L opens parameters; Alt+U channel gains; Alt+R routing; Alt+G master gain; Alt+B preset browser; Ctrl+S save; Ctrl+Shift+S save as; Alt+I initialize with confirmation; Ctrl+Enter MIDI Panic; Alt+Enter note mixer (SF2 per-note audio processing; SFZ assignments stored only); Alt+A About; Alt+S status; Alt+E export SoundFont.
+Alt+O opens an SF2 (replaces map) or appends selected SFZ files into free slots; Alt+K selects a bank (Enter imports an SF2 bank); Alt+P selects a program (Enter imports SF2/SFZ); Delete clears the selected bank/program after confirmation. Alt+M selects MIDI channel; Alt+L opens parameters; Alt+U channel gains; Alt+R routing; Alt+G master gain; Alt+B preset browser; Ctrl+S save; Ctrl+Shift+S save as; Alt+I initialize with confirmation; Ctrl+Enter MIDI Panic; Alt+Enter note mixer (SF2 per-note audio processing; SFZ assignments stored only); Alt+A About; Alt+S status; Alt+E export SoundFont.
 
 Bank and Program: Up/Down moves one row within the column, Left/Right moves eight positions, Page Up/Down moves up to five rows in the column, Home/End selects column boundaries, Ctrl+Home/End selects whole-grid boundaries. Bank 128 and existing extended banks remain accessible. Program numbers stay 000–127. All boundaries are silent.
 

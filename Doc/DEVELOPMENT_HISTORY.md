@@ -227,3 +227,7 @@ TEST32 validated by the user. Bank and Program navigation now uses eight rows pe
 - Common editor-only model with immutable, deduplicated source samples, four mapping import modes, key/velocity ranges, level, pan, pitch and undo/redo.
 - Self-contained compressed `.lsfx-instrument` project; original files never edited; SF2/SFZ export to fresh destinations and explicit import into the displayed program.
 - No additional DSP. Live preview, advanced zone parameters and non-destructive import of existing instruments are later stages. Full Windows host verification pending.
+
+## 0.99.3 TEST47
+
+SF2 loop bounds follow native FluidSynth repairs; Alt+O batches SFZ files into the first free standard map addresses, preserving existing entries.

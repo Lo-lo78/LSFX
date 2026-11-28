@@ -7,6 +7,11 @@ int main() {
     using namespace lsfx;
     static_assert(melodicBankCount==128&&programCount==128&&percussionBank==128);
     static_assert(validAddress(128,127)&&!validAddress(0,128)&&!validAddress(-1,0));
+    auto batch=freeOpenAddresses(130,[](int){return false;});assert(batch.size()==130&&batch[127]==address(0,127)&&batch[128]==address(1,0));
+    auto holes=freeOpenAddresses(4,[](int i){return i==0||i==2||i==3;});assert((holes==std::vector<int>{1,4,5,6}));
+    auto last=freeOpenAddresses(3,[](int i){return i<openMapCapacity-1;});assert(last.size()==1&&last.front()==address(128,127));
+    assert(freeOpenAddresses(1,[](int){return true;}).empty());
+    assert(freeOpenAddresses(openMapCapacity+1,[](int){return false;}).size()==16512);
     std::map<int,P> map;
     std::vector<P> a{{0,0,0,0,"A"},{0,3,0,3,"A"},{128,0,128,0,"A"}};
     std::vector<P> b{{4,10,4,10,"B"},{4,20,4,20,"B"}};

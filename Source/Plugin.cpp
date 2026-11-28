@@ -64,7 +64,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST46";
+constexpr auto lsfxVersion="0.99.3 TEST47";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -559,6 +559,27 @@ public:
             if(!juce::File(mapped).existsAsFile()) {missing=mapped; return juce::Result::fail("Instrument file not found");}
         }
         xml->setAttribute("presetFile",f.getRelativePathFrom(presetRoot())); copyXmlToBinary(*xml,state); return juce::Result::ok();
+    }
+    juce::Result appendOpenedSFZ(const juce::Array<juce::File>& files,int& omitted) {
+        omitted=0;const auto v=getView();if(v.loading)return juce::Result::fail("Wait for the current load to finish");
+        if(files.isEmpty())return juce::Result::ok();
+        for(const auto& f:files)if(!f.hasFileExtension("sfz")||!f.existsAsFile())return juce::Result::fail("Invalid SFZ file: "+f.getFileName());
+        if(!v.ready&&!v.presets.empty())return juce::Result::fail("Current map is unavailable");
+        auto slots=lsfx::freeOpenAddresses(size_t(files.size()),[&](int code){return findPreset(v.presets,code)!=nullptr;});
+        omitted=files.size()-int(slots.size());if(slots.empty())return juce::Result::fail("Map full: no free bank or program; no SFZ added");
+        juce::String path;Programs p;Controls c;MapEdits edits;int sfzCode=0;
+        stateForSave(path,p,&c,&edits,&sfzCode);
+        // If the previous full load failed, start a clean map, not its broken request.
+        if(!v.ready){path.clear();edits.clear();c=emptyControls();sfzCode=0;p=initialPrograms(true,slots.front());}
+        // Keep the first SFZ as base when beginning from an empty map. This retains
+        // the original single-SFZ channel-selection and MIDI-reset conventions.
+        size_t first=0;
+        if(path.isEmpty()&&edits.empty()){path=files[0].getFullPathName();sfzCode=slots[0];p=initialPrograms(true,sfzCode);setUiChannel(0);first=1;}
+        for(size_t i=first;i<slots.size();++i){const int code=slots[i];edits.push_back({code>>7,code&127,0,0,files[int(i)].getFullPathName()});}
+        p[uiChannel()]=slots.front();
+        setCurrentPresetFile(juce::File{});
+        load(path,p,c,std::move(edits),sfzCode,true,v.ready?std::optional<InstrumentGains>{}:std::optional<InstrumentGains>{InstrumentGains{}},-1,-1,v.ready?std::optional<lsfx::NoteAssignments>{}:std::optional<lsfx::NoteAssignments>{lsfx::NoteAssignments{}});
+        return juce::Result::ok();
     }
     void loadFile(const juce::File& f) {
         setCurrentPresetFile(juce::File{});
@@ -1494,7 +1515,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST46":"LSFX 0.99.3 TEST46 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST47":"LSFX 0.99.3 TEST47 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1746,6 +1767,7 @@ private:
     int shownCode=-1,gridShownCode=-1,stepIndex=0,lastSf2Row=rowGain,lastSfzRow=rowGain;
     bool updating=false,dragging=false,gridOpen=false,updatingGrid=false,initialFocusPending=true,focusScheduled=false;
     bool returnFromChooser=false,announceLoaded=false;
+    juce::String openBatchNotice;
     juce::String pendingReturnMessage;
     uint32_t chooserReturnedAt=0;
     template<class C> void setup(Keyed<C>& c,const juce::String& name,int order) {
@@ -2885,24 +2907,36 @@ private:
         }
     }
     void browse() {
-        if(chooser||catalogBusy||importInProgress||panelMode!=Panel::none) return;
+        if(chooser||catalogBusy||importInProgress||cached.loading||proc.getView().loading||panelMode!=Panel::none) return;
         const int from=focusId(juce::Component::getCurrentlyFocusedComponent());
         const int returnId=from?from:proc.editorMemory.focus;
         rememberFocus(returnId);
-        initialFocusPending=false; returnFromChooser=false; announceLoaded=false; pendingReturnMessage.clear();
+        initialFocusPending=false; returnFromChooser=false; announceLoaded=false; pendingReturnMessage.clear();openBatchNotice.clear();
         auto fallback=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const auto previous=setting("instrumentPath");if(juce::File::isAbsolutePath(previous)&&juce::File(previous).getParentDirectory().isDirectory())fallback=juce::File(previous).getParentDirectory();
         auto start=recalledDirectory("openInstrumentDirectory",fallback);
         chooser=std::make_unique<juce::FileChooser>("Open SF2 or SFZ",start,"*.sf2;*.sfz",true,false,this);
         juce::Component::SafePointer<Editor> safe(this);
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe,returnId](const juce::FileChooser& fc) {
-            if(auto* self=safe.getComponent()) {
-                auto file=fc.getResult();
-                if(file!=juce::File{}) { rememberDirectory("openInstrumentDirectory",file); self->pendingBrowserPreset=juce::File{}; self->announceLoaded=true; self->proc.loadFile(file); }
-                juce::MessageManager::callAsync([safe,returnId]{if(auto* e=safe.getComponent()) {
-                    e->chooser.reset(); e->refresh(true); e->returnTo(returnId);
-                }});
-            }
+        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectMultipleItems,[safe,returnId](const juce::FileChooser& fc) {
+            const auto files=fc.getResults();
+            juce::MessageManager::callAsync([safe,returnId,files]{if(auto* e=safe.getComponent()) {
+                e->chooser.reset();
+                if(!files.isEmpty()) {
+                    juce::File lastSF2;juce::Array<juce::File> sfzs;
+                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
+                    e->pendingBrowserPreset=juce::File{};
+                    if(lastSF2!=juce::File{}) {
+                        rememberDirectory("openInstrumentDirectory",lastSF2);e->announceLoaded=true;e->proc.loadFile(lastSF2);
+                        if(!sfzs.isEmpty())e->openBatchNotice="; mixed selection: only the last SF2 was opened; select SFZ files separately to append";
+                    } else if(!sfzs.isEmpty()) {
+                        rememberDirectory("openInstrumentDirectory",sfzs.getLast());int omitted=0;
+                        const auto result=e->proc.appendOpenedSFZ(sfzs,omitted);
+                        if(result.failed())e->pendingReturnMessage=result.getErrorMessage();
+                        else {e->announceLoaded=true;if(omitted>0)e->openBatchNotice="; map full, "+juce::String(omitted)+" SFZ files not added";}
+                    }
+                }
+                e->refresh(true);e->returnTo(returnId);
+            }});
         });
     }
     static juce::String number(int n) {return juce::String(n).paddedLeft('0',3);}
@@ -3038,7 +3072,8 @@ private:
         if(gridOpen) {if(changed||code!=gridShownCode) {gridShownCode=code;rebuildGrid();} else refreshGridValues();}
         if(announceLoaded&&!cached.loading&&!chooser&&!returnFromChooser&&!importInProgress&&hasKeyboardFocus(true)) {
             announceLoaded=false;
-            if(bank.hasKeyboardFocus(true)&&(cached.status.startsWith("Loaded:")||cached.path.isEmpty())) publishReturnedFocus(bank);
+            if(openBatchNotice.isNotEmpty()) {if(auto* c=juce::Component::getCurrentlyFocusedComponent();c&&isParentOf(c))speak(*c,cached.status+openBatchNotice);openBatchNotice.clear();}
+            else if(bank.hasKeyboardFocus(true)&&(cached.status.startsWith("Loaded:")||cached.path.isEmpty())) publishReturnedFocus(bank);
             else if(program.hasKeyboardFocus(true)&&(cached.status.startsWith("Loaded:")||cached.path.isEmpty())) publishReturnedFocus(program);
             else if(auto* c=juce::Component::getCurrentlyFocusedComponent();c&&isParentOf(c)) speak(*c,cached.status);
         }

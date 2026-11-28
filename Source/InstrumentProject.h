@@ -98,12 +98,13 @@ inline constexpr ZoneParam zoneParams[]={
 inline int lastFrame(const Sample& s){return (std::max)(0,s.frames-1);}
 inline int effectiveEnd(const Zone& z,const Sample& s){return z.endFrame<0?lastFrame(s):z.endFrame;}
 inline int effectiveLoopEnd(const Zone& z,const Sample& s){return z.loopEnd<0?effectiveEnd(z,s):z.loopEnd;}
-inline void clampFrames(Zone& z,const Sample& s){
+inline void clampFrames(Zone& z,const Sample& s,Format format=Format::sf2){
     z.startFrame=std::clamp(z.startFrame,0,lastFrame(s));
     if(z.endFrame>=0)z.endFrame=std::clamp(z.endFrame,z.startFrame,lastFrame(s));
     z.offsetRandom=std::clamp(z.offsetRandom,0,effectiveEnd(z,s)-z.startFrame);
-    z.loopStart=std::clamp(z.loopStart,z.startFrame,effectiveEnd(z,s));
-    if(z.loopEnd>=0)z.loopEnd=std::clamp(z.loopEnd,z.loopStart,effectiveEnd(z,s));
+    const bool nativeLoop=format==Format::sf2&&(z.loopMode==1||z.loopMode==2);
+    z.loopStart=std::clamp(z.loopStart,nativeLoop?0:z.startFrame,nativeLoop?lastFrame(s):effectiveEnd(z,s));
+    if(z.loopEnd>=0)z.loopEnd=std::clamp(z.loopEnd,z.loopStart,nativeLoop?lastFrame(s):effectiveEnd(z,s));
 }
 inline bool sameSamples(const std::vector<Sample>& a,const std::vector<Sample>& b){if(a.size()!=b.size())return false;for(size_t i=0;i<a.size();++i)if(a[i].bytes!=b[i].bytes)return false;return true;}
 enum class Mapping {layer,chromatic,multisample,velocity};
@@ -136,7 +137,7 @@ struct Project {
             for(size_t i=0;i<z.mods.size();++i){require(validMod(z.mods[i]),"Invalid modulator");for(size_t j=0;j<i;++j)require(!sameModIdentity(z.mods[i],z.mods[j]),"Duplicate modulator");}
             for(const auto& param:zoneParams)require(z.*param.member>=param.lo&&z.*param.member<=param.hi,"Invalid zone parameter");
             require(z.sample>=0&&size_t(z.sample)<samples.size()&&z.low<=z.high&&z.lowVel<=z.highVel&&z.seqPosition<=z.seqLength&&z.randomLow<=z.randomHigh,"Invalid zone mapping");
-            const auto& sample=samples[size_t(z.sample)];if(sample.frames>0){auto fixed=z;clampFrames(fixed,sample);require(fixed.startFrame==z.startFrame&&fixed.endFrame==z.endFrame&&fixed.loopStart==z.loopStart&&fixed.loopEnd==z.loopEnd&&fixed.offsetRandom==z.offsetRandom,"Invalid sample or loop bounds");}
+            const auto& sample=samples[size_t(z.sample)];if(sample.frames>0){auto fixed=z;clampFrames(fixed,sample,format);require(fixed.startFrame==z.startFrame&&fixed.endFrame==z.endFrame&&fixed.loopStart==z.loopStart&&fixed.loopEnd==z.loopEnd&&fixed.offsetRandom==z.offsetRandom,"Invalid sample or loop bounds");}
         }
     }
     int addSample(Sample s) {

@@ -308,6 +308,20 @@ int main(int argc,char** argv) {
     try {
         juce::ScopedJuceInitialiser_GUI juceInit;
         const auto sf2=absolute(argv[1]), one=absolute(argv[2]), two=absolute(argv[3]);
+        // Alt+O batches append in a single request; repeated paths exercise shared
+        // source caching without requiring 130 separate audio fixtures.
+        {Processor batch;batch.prepareToPlay(44100,256);juce::Array<juce::File> files;int omitted=-1;
+         for(int i=0;i<130;++i)files.add(i%2?two:one);
+         require(batch.appendOpenedSFZ(files,omitted).wasOk()&&omitted==0,"batch open accepted");waitReady(batch);
+         auto v=batch.getView();require(v.presets.size()==130&&findPreset(v.presets,pack(1,0))->path==one.getFullPathName(),"batch bank rollover");
+         require(batch.clearLocation(0,3).wasOk(),"clear batch hole");waitReady(batch);files.clear();files.add(one);files.add(two);
+         require(batch.appendOpenedSFZ(files,omitted).wasOk()&&omitted==0,"append to populated map");waitReady(batch);v=batch.getView();
+         require(v.presets.size()==131&&findPreset(v.presets,pack(0,3))->path==one.getFullPathName()&&findPreset(v.presets,pack(1,2))->path==two.getFullPathName(),"first free addresses");
+         juce::MemoryBlock state;batch.getStateInformation(state);Processor reloaded;reloaded.prepareToPlay(44100,256);reloaded.setStateInformation(state.getData(),int(state.getSize()));waitReady(reloaded);
+         require(reloaded.getView().presets.size()==131,"batch map state restored");
+         batch.loadFile(sf2);waitReady(batch);require(findPreset(batch.getView().presets,pack(1,2))==nullptr,"SF2 replaces batch");
+         std::cout<<"PASS: SFZ batch, bank rollover, fill holes, state and SF2 replacement\n";
+        }
         Processor p; p.prepareToPlay(44100,256);
         p.loadFile(sf2); waitReady(p);
         require(p.importSFZ(one,pack(0,3),1).wasOk(),"SFZ import one"); waitReady(p);

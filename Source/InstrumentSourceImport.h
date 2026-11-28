@@ -6,7 +6,7 @@ struct SourceImport { Project project; std::set<std::string> warnings; };
 inline int signed16(uint16_t n){return n<32768?int(n):int(n)-65536;}
 inline std::string sf2Name(const Bytes& b,size_t at){std::string n;for(size_t i=0;i<20&&b.at(at+i);++i)n+=char(b[at+i]);return asciiName(n);}
 inline int bounded(SourceImport& r,double n,int lo,int hi){if(n<lo||n>hi)r.warnings.insert("Values outside editor range were limited");return sfzexport::clampRound(n,lo,hi);}
-inline void fitImportedZone(SourceImport& r,Zone& z){for(const auto& p:zoneParams)z.*p.member=bounded(r,z.*p.member,p.lo,p.hi);if(!z.loopMode)z.loopStart=z.startFrame;auto before=z;clampFrames(z,r.project.samples.at(size_t(z.sample)));if(before.startFrame!=z.startFrame||before.endFrame!=z.endFrame||before.loopStart!=z.loopStart||before.loopEnd!=z.loopEnd||before.offsetRandom!=z.offsetRandom)r.warnings.insert("Sample or loop positions were limited to valid frames");}
+inline void fitImportedZone(SourceImport& r,Zone& z){for(const auto& p:zoneParams)z.*p.member=bounded(r,z.*p.member,p.lo,p.hi);if(!z.loopMode)z.loopStart=z.startFrame;auto before=z;clampFrames(z,r.project.samples.at(size_t(z.sample)),r.project.format);if(before.startFrame!=z.startFrame||before.endFrame!=z.endFrame||before.loopStart!=z.loopStart||before.loopEnd!=z.loopEnd||before.offsetRandom!=z.offsetRandom)r.warnings.insert("Sample or loop positions were limited to valid frames");}
 inline Sample sf2PcmSample(sf2export::Source& s,size_t id){
     require(id+1<s.sh.size()/46,"Invalid SF2 sample reference");auto h=id*46;auto type=u16(s.sh,h+44);require(type==1||type==2||type==4||type==8,"Unsupported compressed or ROM sample");
     auto start=u32(s.sh,h+20),end=u32(s.sh,h+24),rate=u32(s.sh,h+36);require(start<end&&end<=s.pcm.size/2&&end-start<=100000000&&rate>=400&&rate<=384000,"Invalid SF2 sample bounds or rate");
@@ -41,8 +41,23 @@ inline SourceImport importSF2Program(sf2export::Source& s,int bank,int program,S
             auto range=[&](int op,int& lo,int& hi){int a=get(ig,op,0x7f00),b=get(pg,op,0x7f00);lo=std::max(a&255,b&255);hi=std::min(a>>8,b>>8);};range(43,z.low,z.high);range(44,z.lowVel,z.highVel);if(z.low>z.high||z.lowVel>z.highVel||z.highVel==0)continue;z.lowVel=std::max(1,z.lowVel);
             size_t id=size_t(ig.gen.at(53));auto it=samples.find(id);if(it==samples.end()){auto sample=cache.get(s,id); // retain distinct sample headers, share immutable PCM between presets
                 require(p.samples.size()<maxSamples&&p.bytes()<=maxProjectBytes-sample.bytes->size(),"Instrument sample memory limit exceeded");int index=int(p.samples.size());p.samples.push_back(std::move(sample));it=samples.emplace(id,index).first;}
-            z.sample=it->second;const auto& sample=p.samples[size_t(z.sample)];auto h=id*46;int64_t start=u32(s.sh,h+20),end=u32(s.sh,h+24);auto offs=[&](int a,int b){return int64_t(get(ig,a,0))+32768ll*get(ig,b,0);};auto first=offs(0,4),last=end-start-1+offs(1,12);require(first>=0&&last>=first&&last<sample.frames,"SF2 zone uses offsets outside sample bounds");z.startFrame=int(first);z.endFrame=int(last);
-            int mode=get(ig,54,0)&3;z.loopMode=mode==1?1:mode==3?2:0;if(z.loopMode){auto l=int64_t(u32(s.sh,h+28))-start+offs(2,45),e=int64_t(u32(s.sh,h+32))-start-1+offs(3,50);require(l>=first&&e>=l&&e<=last,"Invalid SF2 loop bounds");z.loopStart=int(l);z.loopEnd=int(e);}
+            z.sample=it->second;const auto& sample=p.samples[size_t(z.sample)];auto h=id*46;int64_t start=u32(s.sh,h+20),end=u32(s.sh,h+24);auto offs=[&](int a,int b)->int64_t{return int64_t(get(ig,a,0))+32768ll*get(ig,b,0);};// Match FluidSynth 2.4.4 sample-header repair and per-voice bounds.
+            // All calculations use exclusive loop ends until converted to editor indices.
+            auto first=std::clamp(offs(0,4),int64_t(0),int64_t(sample.frames-1));
+            auto last=std::clamp(end-start-1+offs(1,12),int64_t(0),int64_t(sample.frames-1));
+            if(first>last)std::swap(first,last);if(first==last)continue; // native silent voice
+            z.startFrame=int(first);z.endFrame=int(last);
+            int mode=get(ig,54,0)&3;z.loopMode=mode==1?1:mode==3?2:0;
+            if(z.loopMode){
+                int64_t l=u32(s.sh,h+28),e=u32(s.sh,h+32);if(l>e)std::swap(l,e);
+                const int64_t pcmEnd=int64_t(s.pcm.size/2);
+                if(l<start||l>pcmEnd)l=start;if(e<start||e>pcmEnd)e=end;
+                l=std::clamp(l-start+offs(2,45),int64_t(0),int64_t(sample.frames));
+                e=std::clamp(e-start+offs(3,50),int64_t(0),int64_t(sample.frames));
+                if(l>e)std::swap(l,e);
+                if(e-l<2)z.loopMode=0; // native engine disables degenerate loops
+                else {z.loopStart=int(l);z.loopEnd=int(e-1);}
+            }
             z.root=get(ig,58,sample.root);if(z.root<0)z.root=sample.root;int correction=int(s.sh[h+41]);if(correction>=128)correction-=256;z.pitch=value(51)*100+value(52)+correction;z.keyTrack=value(56,100);z.level=bounded(r,-4.0*value(48),sf2MinLevel,0);z.pan=int(std::round(value(17)/5.0));z.choke=get(ig,57,0);z.chorus=int(std::round(value(15)/10.0));z.reverb=int(std::round(value(16)/10.0));
             auto ms=[&](int op){int v=value(op,-12000);return v<=-12000?0:bounded(r,1000*std::exp2(v/1200.0),0,100000);};auto freq=[&](int op){return bounded(r,8176*std::exp2(value(op)/1200.0),1,110000);};
             z.ampDelay=ms(33);z.ampAttack=ms(34);z.ampHold=ms(35);z.ampDecay=ms(36);z.ampSustain=bounded(r,100*std::pow(10.0,-value(37)/200.0),0,100);z.ampRelease=ms(38);z.ampHoldKey=value(39);z.ampDecayKey=value(40);

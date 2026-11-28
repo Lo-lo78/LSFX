@@ -2,6 +2,8 @@
 #include <map>
 #include <vector>
 #include <utility>
+#include <algorithm>
+#include <cstddef>
 namespace lsfx {
 constexpr int programCount=128;
 constexpr int melodicBankCount=128;
@@ -10,6 +12,13 @@ constexpr int maxBank=16383;
 constexpr int address(int bank,int program) noexcept {return bank*programCount+program;}
 constexpr bool validAddress(int bank,int program) noexcept {
     return bank>=0&&bank<=maxBank&&program>=0&&program<programCount;
+}
+// Alt+O SFZ batch allocation uses the standard SF2-compatible address space.
+constexpr int openMapCapacity=(percussionBank+1)*programCount;
+template<class Occupied> std::vector<int> freeOpenAddresses(size_t requested,Occupied occupied) {
+    std::vector<int> result;result.reserve(std::min(requested,size_t(openMapCapacity)));
+    for(int code=0;code<openMapCapacity&&result.size()<requested;++code)if(!occupied(code))result.push_back(code);
+    return result;
 }
 // All sample data and source coordinates remain unchanged. Only the virtual
 // address of the metadata entry is changed. Called on the loader, never RT.
