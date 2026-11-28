@@ -39,6 +39,10 @@ inline SourceImport importLoadedSource(const juce::File& file,int bank,int progr
         if(m.getValue("NumSampleLoops","0").getIntValue()>0){auto start=m.getValue("Loop0Start","-1").getLargeIntValue(),end=m.getValue("Loop0End","-1").getLargeIntValue();if(start>=0&&end>=start&&end<a.sample.frames){a.loopStart=int(start);a.loopEnd=int(end);}}
         return a;});
 }
+inline LibraryImport importSourceLibrary(const juce::File& file){
+    if(file.hasFileExtension("sf2"))return importSF2Library(pathOf(file));
+    auto imported=importLoadedSource(file,0,0);Library programs;programs.emplace(Address{0,0},std::move(imported.project));return finishLibraryImport(std::move(programs),std::move(imported.warnings));
+}
 inline sfzexport::Audio decode(juce::AudioFormatManager& formats,const Sample& s) {
     auto r=readerFor(formats,*s.bytes);sfzexport::Audio a;a.rate=int(r->sampleRate);a.channels=int(r->numChannels);a.root=s.root;
     a.pcm.resize(size_t(r->lengthInSamples)*size_t(a.channels));juce::AudioBuffer<float> block(a.channels,32768);
@@ -64,7 +68,7 @@ inline void saveProject(const Project& p,const juce::File& target,bool replaceKn
     for(const auto& s:pool.samples){auto* node=samples->createNewChildElement("Sample");node->setAttribute("name",js(s.name));node->setAttribute("extension",js(s.extension));node->setAttribute("root",s.root);node->setAttribute("bytes",juce::String(juce::int64(s.bytes->size())));node->setAttribute("hash",js(hashText(s.hash)));}
     writeProgramXml(*xml.createNewChildElement("Draft"),p,packed.refs[0]);auto* table=xml.createNewChildElement("Programs");size_t i=1;
     for(const auto& item:programs){auto* n=table->createNewChildElement("Program");n->setAttribute("bank",item.first.first);n->setAttribute("program",item.first.second);writeProgramXml(*n,item.second,packed.refs.at(i++));}
-    const auto text=xml.toString();require(text.getNumBytesAsUTF8()<=32*1024*1024,"Project manifest too large");juce::ZipFile::Builder zip;
+    const auto text=xml.toString();require(text.getNumBytesAsUTF8()<=128*1024*1024,"Project manifest too large");juce::ZipFile::Builder zip;
     zip.addEntry(new juce::MemoryInputStream(text.toRawUTF8(),size_t(text.getNumBytesAsUTF8()),true),6,"project.xml",juce::Time::getCurrentTime());
     for(size_t i=0;i<pool.samples.size();++i){const auto& s=pool.samples[i];zip.addEntry(new juce::MemoryInputStream(s.bytes->data(),s.bytes->size(),false),s.extension=="flac"?0:6,"Samples/"+js(sampleFilename(i,s)),juce::Time::getCurrentTime());}
     juce::TemporaryFile temp(target);
@@ -90,7 +94,7 @@ struct ProjectBundle {Project draft;Library programs;};
 inline ProjectBundle openLibraryProject(const juce::File& f) {
     require(f.hasFileExtension("lsfx-instrument")&&f.existsAsFile(),"Invalid instrument project file");juce::ZipFile zip(f);require(zip.getNumEntries()>0&&zip.getNumEntries()<=int(maxSamples+1),"Invalid project archive");
     std::set<std::string> entries;for(int i=0;i<zip.getNumEntries();++i){auto* e=zip.getEntry(i);require(e&&!e->isSymbolicLink&&entries.insert(ss(e->filename)).second,"Duplicate or invalid project archive entry");}
-    auto manifest=entry(zip,"project.xml",32*1024*1024);auto xml=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(manifest->data()),int(manifest->size())));
+    auto manifest=entry(zip,"project.xml",128*1024*1024);auto xml=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(manifest->data()),int(manifest->size())));
     require(xml&&xml->hasTagName("LSFXInstrument")&&(intAttr(*xml,"version")==1||intAttr(*xml,"version")==2||intAttr(*xml,"version")==3||intAttr(*xml,"version")==4),"Unsupported instrument project version");Project p;p.name=ss(xml->getStringAttribute("name"));auto format=xml->getStringAttribute("format");require(format=="sf2"||format=="sfz","Invalid instrument format");p.format=format=="sf2"?Format::sf2:Format::sfz;
     auto* samples=xml->getChildByName("Samples");require(samples&&samples->getNumChildElements()<=int(maxSamples)&&zip.getNumEntries()==samples->getNumChildElements()+1,"Invalid project tables");
     juce::AudioFormatManager formats;formats.registerBasicFormats();size_t total=0;
@@ -100,7 +104,7 @@ inline ProjectBundle openLibraryProject(const juce::File& f) {
     }
     if(intAttr(*xml,"version")<3){readZones(p,xml->getChildByName("Zones"),intAttr(*xml,"version"));p.validate();return {std::move(p),{}};}
     auto* work=xml->getChildByName("Draft");auto* table=xml->getChildByName("Programs");require(work&&table&&table->getNumChildElements()<=16512,"Invalid project library");ProjectBundle out;out.draft=readProgramXml(*work,p,intAttr(*xml,"version"));size_t zones=0;
-    for(auto* n=table->getFirstChildElement();n;n=n->getNextElement()){require(n->hasTagName("Program"),"Invalid program record");int bank=intAttr(*n,"bank"),program=intAttr(*n,"program");require(bank>=0&&bank<=128&&program>=0&&program<=127,"Invalid program address");auto q=readProgramXml(*n,p,intAttr(*xml,"version"));require(!q.zones.empty()&&q.zones.size()<=maxZones-zones,"Invalid library zone count");zones+=q.zones.size();require(out.programs.emplace(Address{bank,program},std::move(q)).second,"Duplicate program address");}
+    for(auto* n=table->getFirstChildElement();n;n=n->getNextElement()){require(n->hasTagName("Program"),"Invalid program record");int bank=intAttr(*n,"bank"),program=intAttr(*n,"program");require(bank>=0&&bank<=128&&program>=0&&program<=127,"Invalid program address");auto q=readProgramXml(*n,p,intAttr(*xml,"version"));require(!q.zones.empty()&&q.zones.size()<=maxLibraryZones-zones,"Invalid library zone count");zones+=q.zones.size();require(out.programs.emplace(Address{bank,program},std::move(q)).second,"Duplicate program address");}
     packLibrary(out.draft,out.programs);return out;
 }
 inline Project openProject(const juce::File& f){return openLibraryProject(f).draft;}
@@ -129,7 +133,7 @@ inline juce::File exportLibrary(const Project& work,const Library& library,const
     return target;
 }
 struct EditorPosition {int page=0,sample=0,zone=0,parameter=0,mode=0,start=60,step=0,focus=10,modSource=129,modRow=0,modColumn=0,bank=0,program=0;};
-struct Draft {Project project;Library programs;juce::File savedFile;bool dirty=false;EditorPosition position;std::vector<Project> undo,redo;std::optional<Zone> clipboard;};
+struct Draft {Project project;Library programs;juce::File savedFile;bool dirty=false;EditorPosition position;std::vector<Project> undo,redo;std::optional<Zone> clipboard;std::optional<Address> activeProgram;};
 // Reset editor memory only. Retain the selected source format, but detach
 // from the previous archive so the next quick save asks for a filename.
 inline void startNewProject(Draft& draft) {

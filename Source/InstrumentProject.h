@@ -3,13 +3,14 @@
 // snapshots and offline jobs. Nothing here is called from processBlock.
 #include "SfzSoundFontExport.h"
 #include <memory>
+#include <optional>
 #include <tuple>
 #include <iomanip>
 #include <limits>
 #include <cstring>
 namespace lsfx::instrument {
 using namespace sf2export;
-constexpr size_t maxSamples=4096, maxZones=4096, maxSampleBytes=256ull*1024*1024, maxProjectBytes=1024ull*1024*1024;
+constexpr size_t maxSamples=16384, maxZones=4096, maxLibraryZones=32768, maxSampleBytes=256ull*1024*1024, maxProjectBytes=1024ull*1024*1024;
 using Blob=std::vector<uint8_t>;
 struct Sample {
     std::string name,extension;
@@ -68,7 +69,7 @@ struct Zone {
 enum class Format {sf2,sfz};
 struct ZoneParam { const char* name; const char* key; int Zone::*member; int lo,hi,def; const char* unit; bool sfzOnly=false; bool sf2Only=false; };
 inline constexpr ZoneParam zoneParams[]={
- {"Sample","sample",&Zone::sample,0,4095,0,""},
+ {"Sample","sample",&Zone::sample,0,int(maxSamples-1),0,""},
  {"Root Key","root",&Zone::root,0,127,60,""}, {"Low Key","low",&Zone::low,0,127,0,""}, {"High Key","high",&Zone::high,0,127,127,""},
  {"Low Velocity","lowVel",&Zone::lowVel,1,127,1,""}, {"High Velocity","highVel",&Zone::highVel,1,127,127,""}, {"Level","level",&Zone::level,-14400,4800,0,"0.01 dB"}, {"Pan","pan",&Zone::pan,-100,100,0,"percent"},
  {"Pitch","pitch",&Zone::pitch,-4800,4800,0,"cents"}, {"Key Tracking","keyTrack",&Zone::keyTrack,0,1200,100,"percent"},
@@ -181,13 +182,40 @@ inline bool sameSound(const Project& a,const Project& b){
 // A project library holds independent editable programs. Audio blobs remain shared.
 using Address=std::pair<int,int>;
 using Library=std::map<Address,Project>;
+// Navigate every MIDI address, including empty slots, without wrapping.
+inline std::optional<Address> adjacentProgram(Address from,int direction,bool bank){
+    if(direction==0||from.first<0||from.first>128||from.second<0||from.second>127)return std::nullopt;
+    auto dest=from;auto& index=bank?dest.first:dest.second;
+    index+=direction>0?1:-1;
+    if(index<0||index>(bank?128:127))return std::nullopt;
+    return dest;
+}
+// Loading an empty slot creates a working draft, never a library entry.
+inline Project workingProgramAt(const Library& programs,Address addr,Format format){
+    auto it=programs.find(addr);if(it!=programs.end())return it->second;
+    Project next;next.format=format;return next;
+}
+// Check editor data as well as audio so that a renamed or otherwise changed
+// draft cannot be silently discarded by fast navigation.
+inline bool sameEditableProgram(const Project& a,const Project& b){
+    if(a.name!=b.name||!sameSound(a,b))return false;
+    for(size_t i=0;i<a.samples.size();++i){const auto& x=a.samples[i];const auto& y=b.samples[i];
+        if(x.name!=y.name||x.extension!=y.extension||x.root!=y.root||x.frames!=y.frames)return false;
+    }
+    return true;
+}
+inline std::optional<Address> matchingProgram(const Library& programs,const Project& work,Address preferred){
+    auto it=programs.find(preferred);if(it!=programs.end()&&sameEditableProgram(work,it->second))return it->first;
+    for(const auto& item:programs)if(item.first!=preferred&&sameEditableProgram(work,item.second))return item.first;
+    return std::nullopt;
+}
 struct PackedLibrary {Project pool;std::vector<std::vector<int>> refs;};
 inline PackedLibrary packLibrary(const Project& draft,const Library& programs){
     PackedLibrary out;out.pool.format=draft.format;out.pool.name=draft.name;draft.validate();size_t zones=0,bytes=0;
     std::map<const Blob*,int> pointers;std::multimap<uint64_t,int> hashes;
     auto intern=[&](const Sample& sample){auto ptr=pointers.find(sample.bytes.get());if(ptr!=pointers.end())return ptr->second;auto range=hashes.equal_range(sample.hash);for(auto it=range.first;it!=range.second;++it){const auto& other=out.pool.samples[size_t(it->second)];if(other.bytes->size()==sample.bytes->size()&&*other.bytes==*sample.bytes){pointers.emplace(sample.bytes.get(),it->second);return it->second;}}require(out.pool.samples.size()<maxSamples&&sample.bytes->size()<=maxProjectBytes-bytes,"Library sample limit exceeded");int id=int(out.pool.samples.size());out.pool.samples.push_back(sample);bytes+=sample.bytes->size();pointers.emplace(sample.bytes.get(),id);hashes.emplace(sample.hash,id);return id;};
     auto collect=[&](const Project& q){q.validate();require(q.format==draft.format,"All programs must use the project format");std::vector<int> refs;for(const auto& sample:q.samples)refs.push_back(intern(sample));out.refs.push_back(std::move(refs));};
-    collect(draft);for(const auto& item:programs){require(item.first.first>=0&&item.first.first<=128&&item.first.second>=0&&item.first.second<=127,"Invalid program address");require(!item.second.zones.empty()&&item.second.zones.size()<=maxZones-zones,"Library zone limit exceeded");zones+=item.second.zones.size();collect(item.second);}return out;
+    collect(draft);for(const auto& item:programs){require(item.first.first>=0&&item.first.first<=128&&item.first.second>=0&&item.first.second<=127,"Invalid program address");require(!item.second.zones.empty()&&item.second.zones.size()<=maxLibraryZones-zones,"Library zone limit exceeded");zones+=item.second.zones.size();collect(item.second);}return out;
 }
 inline Project compactProgram(const Project& q){q.validate(true);Project p;p.name=q.name;p.format=q.format;std::map<int,int> ids;for(const auto& z:q.zones){auto it=ids.find(z.sample);if(it==ids.end()){int id=int(p.samples.size());p.samples.push_back(q.samples[size_t(z.sample)]);it=ids.emplace(z.sample,id).first;}auto copy=z;copy.sample=it->second;p.zones.push_back(std::move(copy));}p.validate(true);return p;}
 inline void storeProgram(Library& programs,const Project& draft,Address addr,bool replace){

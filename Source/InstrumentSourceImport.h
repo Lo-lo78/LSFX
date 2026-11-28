@@ -30,13 +30,16 @@ inline ImportGenerators readImportBag(const Bytes& bags,const Bytes& gens,const 
     a=u16(bags,b*4+2);e=u16(bags,(b+1)*4+2);require(a<=e&&e<=mods.size()/10,"Invalid SF2 modulators");for(;a<e;++a){auto p=a*10;Modulation m{u16(mods,p),u16(mods,p+2),signed16(u16(mods,p+4)),u16(mods,p+6),u16(mods,p+8),false};if(validMod(m))mergeImportMods(x.mods,{m},false);else r.warnings.insert("Unsupported SF2 modulator omitted");}return x;
 }
 inline ImportGenerators inheritBag(ImportGenerators global,const ImportGenerators& local){for(auto x:local.gen)global.gen[x.first]=x.second;mergeImportMods(global.mods,local.mods,false);return global;}
-inline SourceImport importSF2Program(const Path& path,int bank,int program){
-    sf2export::Source s(path);SourceImport r;auto& p=r.project;p.format=Format::sf2;auto found=s.presets.find({bank,program});require(found!=s.presets.end(),"SF2 program not found");size_t preset=found->second;p.name=sf2Name(s.ph,preset*38);if(p.name.empty())p.name="Imported SF2";
+struct SF2ImportCache {std::map<size_t,Sample> samples;size_t bytes=0;
+    const Sample& get(sf2export::Source& source,size_t id){auto it=samples.find(id);if(it!=samples.end())return it->second;auto sample=sf2PcmSample(source,id);require(samples.size()<maxSamples&&sample.bytes->size()<=maxProjectBytes-bytes,"SoundFont sample memory limit exceeded");bytes+=sample.bytes->size();return samples.emplace(id,std::move(sample)).first->second;}
+};
+inline SourceImport importSF2Program(sf2export::Source& s,int bank,int program,SF2ImportCache& cache){
+    SourceImport r;auto& p=r.project;p.format=Format::sf2;auto found=s.presets.find({bank,program});require(found!=s.presets.end(),"SF2 program not found");size_t preset=found->second;p.name=sf2Name(s.ph,preset*38);if(p.name.empty())p.name="Imported SF2";
     std::map<size_t,int> samples;ImportGenerators pgGlobal;auto pb=u16(s.ph,preset*38+24),pe=u16(s.ph,(preset+1)*38+24);require(pb<=pe&&pe<s.pb.size()/4,"Invalid SF2 preset bags");
     for(size_t bi=pb;bi<pe;++bi){auto pbLocal=readImportBag(s.pb,s.pg,s.pm,bi,r);if(!pbLocal.gen.count(41)){require(bi==pb,"Invalid SF2 global preset zone");pgGlobal=std::move(pbLocal);continue;}auto pg=inheritBag(pgGlobal,pbLocal);size_t inst=size_t(pg.gen.at(41));require(inst+1<s.ih.size()/22,"Invalid SF2 instrument reference");auto ib=u16(s.ih,inst*22+20),ie=u16(s.ih,(inst+1)*22+20);require(ib<=ie&&ie<s.ib.size()/4,"Invalid SF2 instrument bags");ImportGenerators igGlobal;
         for(size_t zi=ib;zi<ie;++zi){auto local=readImportBag(s.ib,s.ig,s.im,zi,r);if(!local.gen.count(53)){require(zi==ib,"Invalid SF2 global instrument zone");igGlobal=std::move(local);continue;}auto ig=inheritBag(igGlobal,local);auto get=[](const ImportGenerators& g,int op,int def){auto i=g.gen.find(op);return i==g.gen.end()?def:i->second;};auto value=[&](int op,int def=0){return get(ig,op,def)+get(pg,op,0);};Zone z;
             auto range=[&](int op,int& lo,int& hi){int a=get(ig,op,0x7f00),b=get(pg,op,0x7f00);lo=std::max(a&255,b&255);hi=std::min(a>>8,b>>8);};range(43,z.low,z.high);range(44,z.lowVel,z.highVel);if(z.low>z.high||z.lowVel>z.highVel||z.highVel==0)continue;z.lowVel=std::max(1,z.lowVel);
-            size_t id=size_t(ig.gen.at(53));auto it=samples.find(id);if(it==samples.end()){auto sample=sf2PcmSample(s,id); // retain distinct sample headers even if PCM matches
+            size_t id=size_t(ig.gen.at(53));auto it=samples.find(id);if(it==samples.end()){auto sample=cache.get(s,id); // retain distinct sample headers, share immutable PCM between presets
                 require(p.samples.size()<maxSamples&&p.bytes()<=maxProjectBytes-sample.bytes->size(),"Instrument sample memory limit exceeded");int index=int(p.samples.size());p.samples.push_back(std::move(sample));it=samples.emplace(id,index).first;}
             z.sample=it->second;const auto& sample=p.samples[size_t(z.sample)];auto h=id*46;int64_t start=u32(s.sh,h+20),end=u32(s.sh,h+24);auto offs=[&](int a,int b){return int64_t(get(ig,a,0))+32768ll*get(ig,b,0);};auto first=offs(0,4),last=end-start-1+offs(1,12);require(first>=0&&last>=first&&last<sample.frames,"SF2 zone uses offsets outside sample bounds");z.startFrame=int(first);z.endFrame=int(last);
             int mode=get(ig,54,0)&3;z.loopMode=mode==1?1:mode==3?2:0;if(z.loopMode){auto l=int64_t(u32(s.sh,h+28))-start+offs(2,45),e=int64_t(u32(s.sh,h+32))-start-1+offs(3,50);require(l>=first&&e>=l&&e<=last,"Invalid SF2 loop bounds");z.loopStart=int(l);z.loopEnd=int(e);}
@@ -52,6 +55,21 @@ inline SourceImport importSF2Program(const Path& path,int bank,int program){
             require(p.zones.size()<maxZones,"Too many editable SF2 zones");p.zones.push_back(std::move(z));
         }
     }p.validate(true);return r;
+}
+inline SourceImport importSF2Program(const Path& path,int bank,int program){sf2export::Source source(path);SF2ImportCache cache;return importSF2Program(source,bank,program,cache);}
+struct LibraryImport {Project project;Library programs;std::set<std::string> warnings;};
+inline LibraryImport finishLibraryImport(Library programs,std::set<std::string> warnings){
+    require(!programs.empty(),"Source has no editable programs");auto project=programs.begin()->second;
+    auto pool=packLibrary(project,programs);size_t i=1;
+    for(auto& item:programs){const auto& refs=pool.refs.at(i++);for(size_t n=0;n<refs.size();++n)item.second.samples[n].bytes=pool.pool.samples[size_t(refs[n])].bytes;}
+    project=programs.begin()->second;return {std::move(project),std::move(programs),std::move(warnings)};
+}
+inline LibraryImport importSF2Library(const Path& path){
+    sf2export::Source source(path);SF2ImportCache cache;Library programs;std::set<std::string> warnings;size_t zones=0;
+    for(const auto& item:source.presets){const auto addr=item.first;require(addr.first>=0&&addr.first<=128&&addr.second>=0&&addr.second<=127,"SoundFont has a program outside the editor MIDI address range");
+        try{auto imported=importSF2Program(source,addr.first,addr.second,cache);require(imported.project.zones.size()<=maxLibraryZones-zones,"Library zone limit exceeded");zones+=imported.project.zones.size();warnings.insert(imported.warnings.begin(),imported.warnings.end());programs.emplace(addr,std::move(imported.project));}
+        catch(const std::exception& e){throw std::runtime_error("Bank "+std::to_string(addr.first)+", Program "+std::to_string(addr.second)+": "+e.what());}}
+    return finishLibraryImport(std::move(programs),std::move(warnings));
 }
 // SFZ native regions: retain the original audio files as immutable project assets.
 struct ImportedAudio {Sample sample;int loopStart=-1,loopEnd=-1;}; // inclusive

@@ -62,6 +62,24 @@ int main(int argc,char** argv) {
         Project second=first;second.name="Second";second.samples[0].bytes=std::make_shared<Blob>(*first.samples[0].bytes);second.zones[0].low=second.zones[0].high=62;
         Library lib;storeProgram(lib,first,{2,4},false);storeProgram(lib,second,{128,0},false);
         require(lib.size()==2&&lib.at({2,4}).samples[0].bytes==lib.at({128,0}).samples[0].bytes,"Program audio not shared");
+        // F2/F3 navigation addresses all slots, including an entirely empty library.
+        Library nav=lib;nav.emplace(Address{2,11},lib.at({2,4}));nav.emplace(Address{7,4},lib.at({2,4}));nav.emplace(Address{7,20},lib.at({2,4}));
+        require(adjacentProgram({2,4},1,false)==Address{2,5}&&adjacentProgram({2,11},-1,false)==Address{2,10},"Program navigation skipped empty slots");
+        require(adjacentProgram({0,0},1,false)==Address{0,1}&&adjacentProgram({0,0},1,true)==Address{1,0},"Empty library navigation failed");
+        require(!adjacentProgram({2,127},1,false)&&!adjacentProgram({2,0},-1,false),"Program navigation crossed bank boundary");
+        require(adjacentProgram({2,4},1,true)==Address{3,4}&&adjacentProgram({7,4},-1,true)==Address{6,4},"Bank navigation skipped empty banks");
+        require(adjacentProgram({6,11},1,true)==Address{7,11}&&adjacentProgram({127,20},1,true)==Address{128,20},"Bank navigation changed program number");
+        require(!adjacentProgram({128,0},1,true)&&!adjacentProgram({0,4},-1,true),"Bank navigation wrapped");
+        const auto count=nav.size();auto blank=workingProgramAt(nav,{3,4},Format::sf2);
+        require(blank.name=="New Instrument"&&blank.samples.empty()&&blank.zones.empty()&&blank.format==Format::sf2&&nav.size()==count,"Empty slot was not a fresh independent draft");
+        require(workingProgramAt({}, {1,1},Format::sfz).format==Format::sfz,"Empty slot lost SFZ format");
+        require(sameEditableProgram(workingProgramAt(nav,{2,4},Format::sf2),nav.at({2,4})),"Occupied slot not loaded");
+        auto newSlot=nav;auto newWork=nav.at({2,4});newWork.name="New bank instrument";storeProgram(newSlot,newWork,{3,4},false);require(newSlot.size()==count+1&&sameEditableProgram(newSlot.at({2,4}),nav.at({2,4}))&&sameEditableProgram(workingProgramAt(newSlot,{3,4},Format::sf2),newWork),"Saving into empty bank modified existing slots");
+        auto working=nav.at({2,4});require(matchingProgram(nav,working,{2,11})==Address{2,11}&&matchingProgram(nav,working,{0,0})==Address{2,4},"Working program lookup failed");
+        working.name="Changed";require(!sameEditableProgram(working,nav.at({2,4})),"Renamed program treated as clean");
+        working=nav.at({2,4});working.zones[0].pan=31;require(!sameEditableProgram(working,nav.at({2,4}))&&nav.at({2,4}).zones[0].pan==0,"Uncommitted edit not isolated");
+        working=nav.at({2,4});working.samples[0].name="Changed sample";require(!sameEditableProgram(working,nav.at({2,4})),"Changed sample metadata treated as clean");
+
         require(packLibrary(second,lib).pool.samples.size()==1,"Duplicate archive sample");
         second.name="Uncommitted";second.zones[0].pan=99;require(lib.at({128,0}).name=="Second"&&lib.at({128,0}).zones[0].pan==0,"Working draft changed saved program");
         rejected=false;try{storeProgram(lib,second,{2,4},false);}catch(...){rejected=true;}require(rejected&&lib.at({2,4}).name=="First","Unconfirmed overwrite accepted");
@@ -79,6 +97,16 @@ int main(int argc,char** argv) {
         ez.pan=20;require(!activeNativeGenerators(ez).count(17),"Changed UI parameter retained stale native value");
         SourceImport modImport;std::vector<Modulation> mods;mergePresetImportMods(modImport,mods,{{0x502,48,100,0,0,false}});require(mods.size()==1&&mods[0].amount==1060,"Preset velocity modulator lost default amount");
         auto imported=importSF2Program(libPath,2,4);require(imported.project.name=="First"&&imported.project.zones.size()==1&&imported.project.zones[0].low==60&&imported.project.samples[0].frames==8192,"Selected SF2 program import failed");
+        auto full=importSF2Library(libPath);require(full.programs.size()==2&&full.programs.count({2,4})&&full.programs.count({128,0}),"Whole SF2 import lost addresses");
+        require(full.project.name=="First"&&full.project.samples[0].bytes==full.programs.at({2,4}).samples[0].bytes&&full.programs.at({2,4}).samples[0].bytes==full.programs.at({128,0}).samples[0].bytes,"Whole SF2 import did not share audio");
+        auto sourceBytes=std::filesystem::file_size(libPath);full.project.zones[0].pan=31;require(full.programs.at({2,4}).zones[0].pan!=31,"Whole bank draft modified stored slot");
+        storeProgram(full.programs,full.project,{2,4},true);require(full.programs.at({2,4}).zones[0].pan==31&&full.programs.at({128,0}).zones[0].pan!=31,"Editing one imported program changed another");
+        require(std::filesystem::file_size(libPath)==sourceBytes,"Bank import changed source file");
+        auto offline=base/"offline-bank.sf2";std::filesystem::copy_file(libPath,offline);auto resident=importSF2Library(offline);std::filesystem::remove(offline);
+        auto offlineOut=base/"offline-export.sf2";{std::ofstream f(offlineOut,std::ios::binary);writeSF2Library(resident.project,resident.programs,f,[](const Sample& s){lsfx::sfzexport::Audio a;a.rate=int(u32(*s.bytes,24));a.channels=1;for(size_t i=44;i<s.bytes->size();i+=2)a.pcm.push_back(signed16(u16(*s.bytes,i))/32768.f);return a;});}auto offlineImported=importSF2Library(offlineOut);require(offlineImported.programs.size()==2&&offlineImported.programs.count({128,0}),"Offline export lost bank addresses");
+        // A whole bank can have more zones than a single working instrument.
+        Library larger;auto repeated=resident.project;repeated.zones.assign(1025,repeated.zones.front());for(int i=0;i<5;++i)larger.emplace(Address{0,i},repeated);
+        require(packLibrary(repeated,larger).pool.samples.size()==1,"Large library shared pool failed");auto bigPath=base/"large-library.sf2";{std::ofstream f(bigPath,std::ios::binary);writeSF2Library(repeated,larger,f,[](const Sample& s){lsfx::sfzexport::Audio a;a.rate=int(u32(*s.bytes,24));a.channels=1;for(size_t i=44;i<s.bytes->size();i+=2)a.pcm.push_back(signed16(u16(*s.bytes,i))/32768.f);return a;});}auto bigImport=importSF2Library(bigPath);require(bigImport.programs.size()==5&&bigImport.programs.at({0,4}).zones.size()==1025,"Large library export/import exceeded former 4096-zone limit");
         auto drum=importSF2Program(libPath,128,0);require(drum.project.name=="Second"&&drum.project.zones[0].low==62,"SF2 drum bank import failed");
         auto rich=importSF2Program(modPath,0,0);const auto& importedZone=rich.project.zones[0];require(importedZone.loopMode==1&&importedZone.loopEnd-importedZone.loopStart==1919&&std::abs(importedZone.cutoff-2400)<=2&&importedZone.ampAttack==50&&importedZone.mods.size()==2,"SF2 loop, envelope, filter or modulation import failed");
         rejected=false;try{importSF2Program(libPath,2,5);}catch(...){rejected=true;}require(rejected,"Missing source program accepted");

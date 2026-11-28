@@ -244,6 +244,18 @@ void testInstrumentEditor(const juce::File& sfz) {
         juce::MemoryBlock after;require(multi.loadFileAsData(after)&&after==archiveBytes,"New project changed the saved archive");
     }
     auto multiSf2=ie::exportLibrary(bundle.draft,bundle.programs,dir.getChildFile("Library.sf2"));
+    // Import entire sources into the independent editor library, save them,
+    // then remove only disposable source copies before reopening/exporting.
+    auto importedCopy=dir.getChildFile("Source copy.sf2");require(multiSf2.copyFileTo(importedCopy),"copy imported bank");
+    auto whole=ie::importSourceLibrary(importedCopy);require(whole.programs.size()==2&&whole.programs.count({2,4})&&whole.programs.count({128,0}),"whole SF2 library import addresses");
+    juce::MemoryBlock beforeImport,afterImport;require(multiSf2.loadFileAsData(beforeImport)&&importedCopy.loadFileAsData(afterImport)&&beforeImport==afterImport,"source SF2 modified by import");
+    auto wholeArchive=dir.getChildFile("Imported bank.lsfx-instrument");ie::saveProject(whole.project,wholeArchive,false,whole.programs);require(importedCopy.deleteFile(),"delete disposable SF2 copy");whole={};
+    auto wholeReload=ie::openLibraryProject(wholeArchive);require(wholeReload.programs.size()==2&&wholeReload.programs.at({2,4}).samples[0].bytes==wholeReload.programs.at({128,0}).samples[0].bytes,"imported archive not independent/shared");
+    ie::exportLibrary(wholeReload.draft,wholeReload.programs,dir.getChildFile("Offline bank.sf2"));
+    auto sfzCopy=newSfz.getParentDirectory().getSiblingFile("SFZ source copy");require(newSfz.getParentDirectory().copyDirectoryTo(sfzCopy),"copy SFZ and samples");
+    auto wholeSfz=ie::importSourceLibrary(sfzCopy.getChildFile(newSfz.getFileName()));require(wholeSfz.programs.size()==1&&wholeSfz.programs.count({0,0}),"whole SFZ library import");
+    auto sfzArchive=dir.getChildFile("Imported SFZ.lsfx-instrument");ie::saveProject(wholeSfz.project,sfzArchive,false,wholeSfz.programs);require(sfzCopy.deleteRecursively(),"delete disposable SFZ source copy");wholeSfz={};
+    auto sfzReload=ie::openLibraryProject(sfzArchive);require(sfzReload.draft.format==ie::Format::sfz&&sfzReload.programs.at({0,0}).zones.size()==q.zones.size(),"SFZ archive lost mapping");ie::exportLibrary(sfzReload.draft,sfzReload.programs,dir.getChildFile("Offline SFZ.sfz"));
     const auto originalExport=multiSf2.getSize();require(originalExport>0,"Initial library export missing");
     juce::MemoryBlock originalBytes;require(multiSf2.loadFileAsData(originalBytes),"Cannot read initial export");
     auto unchanged=[&]{juce::MemoryBlock bytes;return multiSf2.loadFileAsData(bytes)&&bytes==originalBytes;};
