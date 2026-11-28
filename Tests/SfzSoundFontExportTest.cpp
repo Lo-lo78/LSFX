@@ -22,6 +22,21 @@ int main(int argc,char** argv) {
         auto empty=root/"all-missing.sfz";{std::ofstream f(empty);f<<"<region> sample=missing.wav key=40\n";}bool emptyRejected=false;try{lsfx::sfzexport::Report r;lsfx::sfzexport::convert(empty,root/"empty.sf2",partialDecode,r);}catch(const lsfx::sfzexport::NoSampleRegions&){emptyRejected=true;}require(emptyRejected,"All-missing source not identified");
         bool fatalRejected=false;try{lsfx::sfzexport::Report r;lsfx::sfzexport::convert(partial,root/"fatal.sf2",[](const Path&)->lsfx::sfzexport::Audio{throw std::runtime_error("fatal resource error");},r);}catch(const lsfx::sfzexport::SampleUnavailable&){}catch(const std::runtime_error&){fatalRejected=true;}require(fatalRejected,"Fatal errors must not be silently skipped");
         std::cout<<"PASS: missing/undecodable samples omitted per region, repeated paths cached, empty and fatal cases distinguished\n";
+        // A 105-kit library with 64 stereo regions per kit exceeded igen's
+        // 16-bit index space when default generators were repeated per region.
+        auto large=root/"large-kits";std::filesystem::create_directories(large);std::vector<Entry> kits;
+        lsfx::sfzexport::Decode kitDecode=[](const Path& p){if(p.filename()=="missing.wav")throw lsfx::sfzexport::SampleUnavailable("SFZ sample not found");lsfx::sfzexport::Audio a;a.rate=44100;a.channels=2;for(int n=0;n<128;++n){a.pcm.push_back(float(.2*std::sin(n*.1)));a.pcm.push_back(float(.3*std::sin(n*.13)));}return a;};
+        size_t omitted=0;
+        for(int k=0;k<105;++k){auto kit=large/("kit"+std::to_string(k)+".sfz"),bank=kit;bank.replace_extension(".sf2");{std::ofstream f(kit);f<<"<global> volume=-3 ampeg_release=0.1 amp_veltrack=50 bend_up=200 bend_down=-200\n";for(int n=0;n<64;++n)f<<"<region> key="<<(n+32)<<" sample="<<((k<4&&n==8)?"missing.wav":"shared.wav")<<"\n";}
+            lsfx::sfzexport::Report r;lsfx::sfzexport::convert(kit,bank,kitDecode,r);omitted+=r.sampleSkipped;kits.push_back({bank,0,0,0,k,true});}
+        auto largeOut=large/"all.sf2";auto largeResult=exportFile(kits,largeOut);Source largeBank(largeOut);require(largeResult.presets==105&&omitted==4,"Large partial kit map lost programs");for(int k=0;k<105;++k)require(largeBank.presets.count({0,k})==1,"Large map address lost");
+        require(largeBank.ig.size()/4<65536&&largeBank.pcm.size==2*2*(128+46),"Generator compaction or exact PCM reuse failed");
+        // Compare first compact kit against the old explicit generator form by
+        // expanding its global zone and comparing non-default local values.
+        auto raw=large/"explicit.sf2";lsfx::sfzexport::Report rawReport;lsfx::sfzexport::Parser rawParser(large/"kit4.sfz",rawReport,nullptr);lsfx::sfzexport::convertRegions(rawParser.data(),"kit4",raw,kitDecode,rawReport);
+        Source compact(large/"kit4.sf2"),explicitBank(raw);std::map<int,int> common;for(size_t g=u16(compact.ib,0);g<u16(compact.ib,4);++g)common.emplace(u16(compact.ig,g*4),u16(compact.ig,g*4+2));require(!common.empty(),"Expected compact global zone");
+        for(size_t z=0;z+1<explicitBank.ib.size()/4;++z){auto actual=common;for(size_t g=u16(compact.ib,(z+1)*4);g<u16(compact.ib,(z+2)*4);++g)actual[u16(compact.ig,g*4)]=u16(compact.ig,g*4+2);for(size_t g=u16(explicitBank.ib,z*4);g<u16(explicitBank.ib,(z+1)*4);++g){int op=u16(explicitBank.ig,g*4),v=u16(explicitBank.ig,g*4+2);auto it=actual.find(op);require(it!=actual.end()?it->second==v:lsfx::sfzexport::defaultInstrumentGenerator(op,int(int16_t(v))),"Compact generator changed value");}}
+        std::cout<<"PASS: 105 kits, 4 missing regions, "<<largeBank.ig.size()/4<<" generator records, "<<largeBank.pcm.size<<" PCM bytes, compact/explicit generator equivalence\n";
         std::atomic<bool> cancel{true};bool rejected=false;try{lsfx::sfzexport::Report tmp;lsfx::sfzexport::convert(sfz,root/"cancel.sf2",decode,tmp,&cancel);}catch(const std::exception&){rejected=true;}require(rejected,"Cancellation ignored");
         std::cout<<"PASS: SFZ include, macro, path, inheritance, stereo samples, velocity layers, loop, warnings, mixed SF2 export and cancellation\n";
     } catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

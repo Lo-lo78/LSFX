@@ -61,7 +61,7 @@ inline bool defaultInstrumentGenerator(int op,int v){
     case 5:case 6:case 7:case 9:case 10:case 11:case 13:case 15:case 16:case 17:case 22:case 24:case 29:case 31:case 32:case 37:case 39:case 40:case 48:case 51:case 52:case 54:case 57:return v==0;
     default:return false;}
 }
-inline void convertRegionsToStream(const std::vector<Region>& regions,const std::string& name,std::ostream& f,const Decode& decode,Report& report,const std::atomic<bool>* cancel=nullptr,const std::vector<ProgramSpan>& spans={}){
+inline void convertRegionsToStream(const std::vector<Region>& regions,const std::string& name,std::ostream& f,const Decode& decode,Report& report,const std::atomic<bool>* cancel=nullptr,const std::vector<ProgramSpan>& spans={},bool compactExternal=false){
     require(!regions.empty(),"SFZ contains no regions");
     Bytes ph,pb,pg,pm,ih,ib,ig,im,sh,info;tag(info,"INFO");Bytes ver;add16(ver,2);add16(ver,1);append(info,chunk("ifil",ver));append(info,chunk("isng",text("EMU8000")));append(info,chunk("INAM",text(name)));append(info,chunk("ICMT",text("Converted from SFZ; source license applies.")));info=chunk("LIST",info);
     // Stream PCM to disk, then append tables and patch sizes. No complete source bank held in RAM.
@@ -95,7 +95,7 @@ inline void convertRegionsToStream(const std::vector<Region>& regions,const std:
         int lo=note(o,"lokey",0),hi=note(o,"hikey",127),root=60;if(o.count("key"))lo=hi=root=key(o.at("key"));if(o.count("pitch_keycenter")){auto v=lower(o.at("pitch_keycenter"));root=v=="sample"?audio.root:key(v);}lo=std::clamp(lo,0,127);hi=std::clamp(hi,0,127);root=std::clamp(root,0,127);int lv=clampRound(num(o,"lovel",0),0,127),hv=clampRound(num(o,"hivel",127),0,127);require(lo<=hi&&lv<=hv,"Invalid SFZ key or velocity range");
         double volume=num(o,"volume",0),amplitude=num(o,"amplitude",100)/100.0,gain=std::pow(10.0,std::clamp(volume,-144.0,48.0)/20)*std::max(0.0,amplitude);int boost=clampRound(std::max(0.0,20*std::log10(std::max(gain,1e-12)))*100,0,4800);double baked=std::pow(10.0,boost/2000.0);int att=attenuation(gain/baked);if(reg.editorAttenuation>=0){boost=0;baked=1;att=reg.editorAttenuation;}if(boost)report.warn("positive source gain baked into PCM16 (clipping checked)");
         auto cacheKey=CacheKey{samplePath,start,end,ls,le,root,boost};uint16_t first;auto found=cache.find(cacheKey);if(found!=cache.end())first=found->second;else{first=index16(sh.size()/46);cache.emplace(cacheKey,first);for(int ch=0;ch<audio.channels;++ch){auto r=record(46,(name.substr(0,16)+(audio.channels==2?(ch==0?" L":" R"):"")).c_str());require(sampleCount+U64(end-start)+46<=0x7fffffffULL,"SFZ sample data exceeds RIFF limit");put32(r,20,size32(sampleCount));put32(r,24,size32(sampleCount+end-start));put32(r,28,size32(sampleCount+ls-start));put32(r,32,size32(sampleCount+le-start));put32(r,36,uint32_t(audio.rate));r[40]=uint8_t(root);put16(r,42,audio.channels==2?index16(size_t(first)+1-ch):0);put16(r,44,audio.channels==2?(ch==0?4:2):1);append(sh,r);Bytes block;block.reserve(65536);for(int64_t i=start;i<end;++i){if((i&32767)==0)checkCancel(cancel);double v=audio.pcm[size_t(i)*audio.channels+ch]*baked;require(std::isfinite(v),"Invalid non-finite SFZ audio sample");if(v>1.0||v< -1.0)report.warn("PCM16 peak clipped");add16(block,uint16_t(clampRound(v*32768,-32768,32767)));if(block.size()>=65536){write(f,block);block.clear();}}write(f,block);write(f,Bytes(92));sampleCount+=U64(end-start)+46;}}
-        for(int ch=0;ch<audio.channels;++ch){std::set<int> emitted;auto emit=[&](int op,int v){emitted.insert(op);auto it=reg.exactGenerators.find(op);if(it!=reg.exactGenerators.end()&&((op!=17&&op!=48)||audio.channels==1))v=it->second;if(spans.size()<=1||!defaultInstrumentGenerator(op,v))gen(ig,op,v);};add16(ib,index16(ig.size()/4));add16(ib,index16(im.size()/10));emit(43,lo|(hi<<8));emit(44,lv|(hv<<8));
+        for(int ch=0;ch<audio.channels;++ch){std::set<int> emitted;auto emit=[&](int op,int v){emitted.insert(op);auto it=reg.exactGenerators.find(op);if(it!=reg.exactGenerators.end()&&((op!=17&&op!=48)||audio.channels==1))v=it->second;if((!compactExternal&&spans.size()<=1)||!defaultInstrumentGenerator(op,v))gen(ig,op,v);};add16(ib,index16(ig.size()/4));add16(ib,index16(im.size()/10));emit(43,lo|(hi<<8));emit(44,lv|(hv<<8));
             if(playStart!=start){const auto d=playStart-start;emit(0,int(d%32768));emit(4,int(d/32768));}
             if(playEnd!=end){const auto d=playEnd-end;emit(1,int(d%32768));emit(12,int(d/32768));}
             // Standard SF2 generators; times and sustain shapes are approximations.
@@ -125,13 +125,26 @@ inline void convertRegionsToStream(const std::vector<Region>& regions,const std:
         }++report.regions;
     }
     if(report.regions==0&&report.sampleSkipped>0&&spans.empty())throw NoSampleRegions("No playable sampled regions remain");
+    // For a large, single external instrument, move identical scalar generators
+    // to its global zone. Do not move ranges, sample IDs or address offsets.
+    // Every local zone had the exact same explicit value, so playback is unchanged.
+    if(compactExternal&&groups.size()==1&&ib.size()/4>=16){
+        const std::set<int> shareable={5,6,7,8,9,10,11,13,15,16,17,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,48,51,52,54,56,57};
+        const size_t count=ib.size()/4;std::map<int,uint16_t> common;
+        auto endGen=[&](size_t z){return z+1<count?size_t(u16(ib,(z+1)*4)):ig.size()/4;};
+        for(size_t z=0;z<count;++z){std::map<int,uint16_t> present;for(size_t g=u16(ib,z*4);g<endGen(z);++g){int op=u16(ig,g*4);if(shareable.count(op))present.emplace(op,u16(ig,g*4+2));}
+            if(z==0)common=std::move(present);else for(auto it=common.begin();it!=common.end();){auto found=present.find(it->first);if(found==present.end()||found->second!=it->second)it=common.erase(it);else ++it;}if(common.empty())break;}
+        if(!common.empty()&&count<65535){Bytes newBags,newGens;add16(newBags,0);add16(newBags,0);for(auto& x:common)gen(newGens,x.first,x.second);
+            for(size_t z=0;z<count;++z){add16(newBags,index16(newGens.size()/4));add16(newBags,u16(ib,z*4+2));for(size_t g=u16(ib,z*4);g<endGen(z);++g)if(!common.count(u16(ig,g*4)))append(newGens,slice(ig,g*4,4));}
+            ib=std::move(newBags);ig=std::move(newGens);}
+    }
     require(report.regions>0&&!sh.empty()&&ib.size()/4>groupStart,"Program has no convertible sampled regions");auto p=record(38,"EOP");put16(p,24,index16(pb.size()/4));append(ph,p);add16(pb,index16(pg.size()/4));add16(pb,0);gen(pg,0,0);pm.resize(10);auto term=record(22,"EOI");put16(term,20,index16(ib.size()/4));append(ih,term);add16(ib,index16(ig.size()/4));add16(ib,index16(im.size()/10));gen(ig,0,0);im.resize(im.size()+10);append(sh,record(46,"EOS"));
     Bytes pd;tag(pd,"pdta");append(pd,chunk("phdr",ph));append(pd,chunk("pbag",pb));append(pd,chunk("pmod",pm));append(pd,chunk("pgen",pg));append(pd,chunk("inst",ih));append(pd,chunk("ibag",ib));append(pd,chunk("imod",im));append(pd,chunk("igen",ig));append(pd,chunk("shdr",sh));pd=chunk("LIST",pd);write(f,pd);auto patch=[&](size_t pos,U64 value){Bytes b;add32(b,size32(value));f.seekp(std::streamoff(pos));write(f,b);};patch(4,head.size()+sampleCount*2+pd.size()-8);patch(listSize,12+sampleCount*2);patch(pcmSize,sampleCount*2);f.flush();require(bool(f),"Cannot finalize temporary SFZ SoundFont");
 }
-inline void convertRegions(const std::vector<Region>& regions,const std::string& name,const Path& out,const Decode& decode,Report& report,const std::atomic<bool>* cancel=nullptr){
-    std::fstream f(out,std::ios::binary|std::ios::out|std::ios::trunc);require(bool(f),"Cannot open temporary conversion file");convertRegionsToStream(regions,name,f,decode,report,cancel);
+inline void convertRegions(const std::vector<Region>& regions,const std::string& name,const Path& out,const Decode& decode,Report& report,const std::atomic<bool>* cancel=nullptr,bool compactExternal=false){
+    std::fstream f(out,std::ios::binary|std::ios::out|std::ios::trunc);require(bool(f),"Cannot open temporary conversion file");convertRegionsToStream(regions,name,f,decode,report,cancel,{},compactExternal);
 }
 inline void convert(const Path& path,const Path& out,const Decode& decode,Report& report,const std::atomic<bool>* cancel=nullptr){
-    Parser parsed(path,report,cancel);convertRegions(parsed.data(),utf8(path.stem()),out,decode,report,cancel);
+    Parser parsed(path,report,cancel);convertRegions(parsed.data(),utf8(path.stem()),out,decode,report,cancel,true);
 }
 }

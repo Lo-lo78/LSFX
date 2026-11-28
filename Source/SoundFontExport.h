@@ -88,13 +88,15 @@ struct Source {
     static std::string str(const Bytes& b,size_t p) {require(p+4<=b.size(),"Invalid RIFF tag");return std::string(b.begin()+p,b.begin()+p+4);}
     template<class F> void walk(U64 pos,U64 end,F f) {while(pos<end) {require(end-pos>=8,"Truncated RIFF chunk header");auto h=read(pos,8);U64 n=u32(h,4);require(n+(n&1)<=end-pos-8,"Invalid RIFF chunk length");f(str(h,0),Chunk{pos+8,n});pos+=8+n+(n&1);}}
 };
-struct SampleCopy {Source* source;U64 start,count;};
+struct SampleCopy {Source* source;U64 start,count,destination;};
 class Builder {
     std::map<Path,std::unique_ptr<Source>> sources;
     std::map<Path,std::string> sourceLabels;
     Bytes ph,pb,pm,pg,ih,ib,im,ig,sh;
     std::vector<SampleCopy> copies;
     U64 sampleCount=0;
+    std::map<std::pair<U64,U64>,std::vector<size_t>> pcmCache;
+    std::set<Path> convertedSources;
     const std::atomic<bool>* cancel;
     std::atomic<int>* progress;
     Source& get(const Path& p) {auto it=sources.find(p);if(it==sources.end())it=sources.emplace(p,std::make_unique<Source>(p)).first;return *it->second;}
@@ -106,6 +108,15 @@ class Builder {
         constexpr std::array<uint16_t,8> ops{0,1,2,3,4,12,45,50};
         for(size_t i=0;i<gens.size();i+=4) {auto op=u16(gens,i);auto raw=u16(gens,i+2);for(size_t k=0;k<ops.size();++k)if(op==ops[k])v[k]=raw<32768?raw:int64_t(raw)-65536;}
     }
+    // Keep distinct sample headers (root, loop, stereo link, name), but reuse
+    // byte-identical PCM in converted SFZ sources. Hash collisions are checked
+    // by exact comparison before sharing. Bounded buffers, no full-bank RAM.
+    U64 allocatePcm(Source& s,U64 start,U64 count) {
+        std::pair<U64,U64> key{};const bool dedup=convertedSources.count(s.path)!=0;
+        if(dedup){U64 hash=14695981039346656037ULL;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);auto bytes=s.read(s.pcm.pos+2*(start+off),size_t(2*n));for(auto v:bytes){hash^=v;hash*=1099511628211ULL;}off+=n;}key={count,hash};
+            auto it=pcmCache.find(key);if(it!=pcmCache.end())for(auto index:it->second){const auto& candidate=copies.at(index);bool same=true;for(U64 off=0;off<count;){checkCancel(cancel);auto n=std::min<U64>(32768,count-off);if(s.read(s.pcm.pos+2*(start+off),size_t(2*n))!=candidate.source->read(candidate.source->pcm.pos+2*(candidate.start+off),size_t(2*n))){same=false;break;}off+=n;}if(same)return candidate.destination;}}
+        require(count<=0x7fffffffULL&&sampleCount+count+46<=0x7fffffffULL,"SF2 sample data exceeds RIFF limit");const auto dest=sampleCount;sampleCount+=count+46;if(dedup)pcmCache[key].push_back(copies.size());copies.push_back({&s,start,count,dest});return dest;
+    }
     uint16_t sample(Source& s,size_t id) {
         if(auto it=s.samples.find(id);it!=s.samples.end())return it->second;
         checkCancel(cancel);require(id+1<s.sh.size()/46,"Invalid sample reference");auto r=slice(s.sh,id*46,46);auto type=u16(r,44);require(type==1||type==2||type==4||type==8,"Unsupported ROM or compressed sample");
@@ -114,9 +125,9 @@ class Builder {
         // Preserve valid relative loop points; use safe endpoints for invalid ones.
         if(l<a||l>b||e<l||e>b){l=a;e=b;}
         auto out=index16(sh.size()/46);s.samples.emplace(id,out);auto pos=sh.size();
-        require(sampleCount+(b-a)+46<=0x7fffffffULL,"SF2 sample data exceeds RIFF limit");
-        put32(r,20,size32(sampleCount));put32(r,24,size32(sampleCount+b-a));put32(r,28,size32(sampleCount+l-a));put32(r,32,size32(sampleCount+e-a));
-        sampleCount+=b-a+46;copies.push_back({&s,a,b-a});append(sh,r);
+        const auto dest=allocatePcm(s,a,b-a);
+        put32(r,20,size32(dest));put32(r,24,size32(dest+b-a));put32(r,28,size32(dest+l-a));put32(r,32,size32(dest+e-a));
+        append(sh,r);
         if(type!=1) {auto link=u16(r,42);require(link!=id&&size_t(link)+1<s.sh.size()/46,"Invalid stereo sample link");put16(sh,pos+42,sample(s,link));} else put16(sh,pos+42,0);
         return out;
     }
@@ -127,7 +138,7 @@ class Builder {
             require(ga<=gb&&gb<=gens.size()/4&&ma<=mb&&mb<=mods.size()/10,"Invalid SF2 generator or modulator range");
             add16(db,index16(dg.size()/4));add16(db,index16(dm.size()/10));
             auto g=slice(gens,ga*4,(gb-ga)*4);transform(g,z==start);append(dg,g);append(dm,slice(mods,ma*10,(mb-ma)*10));
-            index16(db.size()/4);index16(dg.size()/4);index16(dm.size()/10);
+            const bool presetTable=&db==&pb;require(db.size()/4<=65535,presetTable?"SF2 pbag zone table limit exceeded (65535)":"SF2 ibag zone table limit exceeded (65535)");require(dg.size()/4<=65535,presetTable?"SF2 pgen generator table limit exceeded (65535)":"SF2 igen generator table limit exceeded (65535)");require(dm.size()/10<=65535,presetTable?"SF2 pmod modulator table limit exceeded (65535)":"SF2 imod modulator table limit exceeded (65535)");
         }
     }
     uint16_t instrument(Source& s,size_t id) {
@@ -147,7 +158,7 @@ class Builder {
         });return out;
     }
     void preset(const Entry& e) {
-        auto& s=get(e.path);auto it=s.presets.find({e.sourceBank,e.sourceProgram});require(it!=s.presets.end(),"Source preset no longer exists");size_t id=it->second;auto r=slice(s.ph,id*38,38);auto a=u16(r,24),b=u16(s.ph,(id+1)*38+24);
+        if(e.fromSfz)convertedSources.insert(e.path);auto& s=get(e.path);auto it=s.presets.find({e.sourceBank,e.sourceProgram});require(it!=s.presets.end(),"Source preset no longer exists");size_t id=it->second;auto r=slice(s.ph,id*38,38);auto a=u16(r,24),b=u16(s.ph,(id+1)*38+24);
         auto name=taggedPresetName(r,e.fromSfz?"SFZ":sourceLabels.at(e.path));
         std::fill_n(r.begin(),20,uint8_t(0));std::copy(name.begin(),name.end(),r.begin());
         put16(r,20,uint16_t(e.program));put16(r,22,uint16_t(e.bank));put16(r,24,index16(pb.size()/4));append(ph,r);
@@ -164,7 +175,7 @@ public:
         std::set<Path> namedSources;for(const auto& e:entries)if(!e.fromSfz)namedSources.insert(e.path);
         for(const auto& p:namedSources)sourceLabels.emplace(p,allocateSourceLabel(p,usedLabels));
         std::set<std::pair<int,int>> addresses;
-        for(size_t i=0;i<entries.size();++i) {checkCancel(cancel);auto& e=entries[i];require(e.bank>=0&&e.bank<=128&&e.program>=0&&e.program<=127,"Bank outside standard SF2 range 0-128");require(addresses.emplace(e.bank,e.program).second,"Duplicate destination address");preset(e);if(progress)progress->store(int(30*(i+1)/entries.size()));}
+        for(size_t i=0;i<entries.size();++i) {checkCancel(cancel);auto& e=entries[i];require(e.bank>=0&&e.bank<=128&&e.program>=0&&e.program<=127,"Bank outside standard SF2 range 0-128");require(addresses.emplace(e.bank,e.program).second,"Duplicate destination address");try{preset(e);}catch(const std::exception& ex){throw std::runtime_error("Bank "+std::to_string(e.bank)+", Program "+std::to_string(e.program)+": "+ex.what());}if(progress)progress->store(int(30*(i+1)/entries.size()));}
         index16(ih.size()/22);index16(sh.size()/46);
         Result result{entries.size(),ih.size()/22,sh.size()/46,sources.size(),0};
         auto p=record(38,"EOP");put16(p,24,index16(pb.size()/4));append(ph,p);auto i=record(22,"EOI");put16(i,20,index16(ib.size()/4));append(ih,i);append(sh,record(46,"EOS"));

@@ -1,3 +1,9 @@
+# TEST53 — Large SFZ map export
+
+- Local portable SFZ export, native SF2 export and InstrumentProject regression tests passed. New fixture: 105 external SFZ kits, 64 stereo regions per kit, four unavailable regions. TEST52 fails with `SF2 16-bit table index limit exceeded`; TEST53 exports all 105 original addresses, with 40,507 igen records including terminal and only 696 shared PCM bytes in this deliberately repetitive synthetic fixture. Expanded global/local generators equal the explicit version, apart from omitted exact defaults.
+- Local FluidSynth shared library render: 12 note/velocity cases compared between explicit uncompressed kit, compact standalone kit, and assembled bank; float output bit-identical. Missing key in first kit silent, last program plays. The fixture uses synthetic audio, not the user's real 105 SFZ files. Windows build, NVDA and actual large library export not tested here.
+- Manual: Alt+O select many SFZs, Alt+E export to a new file, verify file exists, last mapped program plays, missing sample regions remain silent, Ctrl+C/Copy report includes final status and destination even on failure. If limits still exceeded, report identifies stage and table, no invalid/truncated SF2 is installed. Confirm existing destination protected on failure and original sources unmodified.
+
 # TEST52 — Recoverable SFZ sample errors
 
 - Local portable SfzSoundFontExportTest passed: missing/undecodable samples omitted per zone; valid regions before/after failures preserved, repeated missing paths cached, no playable regions distinguished from fatal errors, map addresses preserved across assembly, cancellation and existing regression tests passed.

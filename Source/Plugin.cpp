@@ -66,7 +66,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST52";
+constexpr auto lsfxVersion="0.99.3 TEST53";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -1517,7 +1517,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST52":"LSFX 0.99.3 TEST52 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST53":"LSFX 0.99.3 TEST53 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -2861,6 +2861,7 @@ private:
         panelLabel.setVisible(true);panelCancel.setVisible(true);resized();repaint();focus(panelCancel);announce(panelLabel.getText());
         try {exportThread=std::thread([job,file,entries=std::move(entries)]() mutable {
             try {
+                job->report="Destination: "+file.getFullPathName()+"\n\n";
                 juce::TemporaryFile temp(file);
                 // Convert each distinct SFZ only once, then use the validated selective SF2 assembler.
                 juce::AudioFormatManager formats; formats.registerBasicFormats();
@@ -2890,7 +2891,7 @@ private:
                 }
                 if(playable.empty())throw std::runtime_error("No playable programs remain. Nothing was exported.");
                 const auto omittedPrograms=entries.size()-playable.size();
-                auto result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress);
+                lsfx::sf2export::Result result;try {result=lsfx::sf2export::exportFile(std::move(playable),exportPath(temp.getFile()),&job->cancel,&job->progress);}catch(const std::exception& e){throw std::runtime_error(std::string("Assembling SoundFont: ")+e.what());}
                 lsfx::sf2export::checkCancel(&job->cancel);
                 if(!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Unable to replace destination file");
                 job->message="SoundFont export completed. Presets: "+juce::String(static_cast<juce::int64>(result.presets))+", instruments: "+juce::String(static_cast<juce::int64>(result.instruments))+", samples: "+juce::String(static_cast<juce::int64>(result.samples))+", sources: "+juce::String(static_cast<juce::int64>(result.sources))+", size: "+juce::String(double(result.bytes)/1000000.0,2)+" MB.";
@@ -2911,7 +2912,7 @@ private:
         if(!exportJob)return;
         if(exportJob->done.load()) {
             if(exportThread.joinable())exportThread.join();
-            auto text=exportJob->message;lastExportReport=exportJob->report;exportJob.reset();if(lastExportReport.isNotEmpty())text+=" Press Control+C or Tab to Copy report for details.";
+            auto text=exportJob->message;lastExportReport=text+"\n\n"+exportJob->report;exportJob.reset();if(lastExportReport.isNotEmpty())text+=" Press Control+C or Tab to Copy report for details.";
             if(panelMode==Panel::exportProgress) {if(lastExportReport.isNotEmpty()){panelOK.setButtonText("Copy report");panelOK.setTitle("Copy report");panelOK.setVisible(true);panelAction=[this]{juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");};resized();}setPanelLabel(text);panelCancel.setButtonText("OK");panelCancel.setTitle("OK");panelCancel.setDescription(text);if(hasKeyboardFocus(true)) {focus(panelCancel);announce(text);}}
         } else if(!exportJob->cancel.load()) {
             int p=exportJob->progress.load();if(p/10!=exportProgressShown/10||exportProgressShown<0) {exportProgressShown=p;setPanelLabel("Exporting SoundFont, "+juce::String(p)+" percent");}

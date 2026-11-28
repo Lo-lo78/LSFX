@@ -1,8 +1,12 @@
-# LSFX 0.99.3 TEST52
+# LSFX 0.99.3 TEST53
 
 28 November 2026 · Windows x64 VST3 · Lo-lo
 
 LSFX is an accessible multitimbral SF2/SFZ instrument for REAPER. Its defining feature is a fully editable MIDI bank/program map combining complete SoundFont banks, individual SF2 presets and SFZ instruments from multiple sources. Save the entire hybrid map as an LSFX preset or export it as a standalone SoundFont. Sixteen independent MIDI channels, 64 stereo audio outputs (Main 1/2 and 63 auxiliary pairs 3/4–127/128), 16 stereo parallel compressors, channel gains, SFZ program-specific gain, shared Main effects and keyboard/screen-reader navigation make it a flexible mixing instrument.
+
+## TEST53 — Large SFZ map export and final diagnostics
+
+Alt+E compacts generated SF2 instrument tables by omitting exact SF2 defaults and placing identical scalar generators in a shared instrument global zone for larger external SFZ instruments. The assembler shares byte-identical converted PCM across sources after hash and exact comparison; separate sample headers, root/loop metadata, stereo links and MIDI addresses are retained. Native SF2 sources are not PCM-deduplicated. No further playable regions are dropped to fit format limits. Copy report now always includes the final success/failure/cancellation message and destination, including the assembly stage and bank/program for errors during assembly. Explicit generator/zone/modulator table limit diagnostics identify the affected table. SF2 format limits and available temporary disk space still apply. The TEST52 unavailable-sample recovery remains unchanged. F6 editor project format and behavior are unchanged.
 
 ## TEST52 — Partial SFZ export and import with unavailable samples
 
