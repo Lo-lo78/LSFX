@@ -78,6 +78,22 @@ inline LibraryImport finishLibraryImport(Library programs,std::set<std::string> 
     for(auto& item:programs){const auto& refs=pool.refs.at(i++);for(size_t n=0;n<refs.size();++n)item.second.samples[n].bytes=pool.pool.samples[size_t(refs[n])].bytes;}
     project=programs.begin()->second;return {std::move(project),std::move(programs),std::move(warnings)};
 }
+template<class ReadSource>
+inline LibraryImport importMappedPrograms(const std::vector<sf2export::Entry>& entries,ReadSource&& read,std::optional<Address> preferred={},const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr) {
+    Library programs;std::set<std::string> warnings;std::set<Address> addresses;
+    for(size_t i=0;i<entries.size();++i){sf2export::checkCancel(cancel);const auto& e=entries[i];Address addr{e.bank,e.program};require(addr.first>=0&&addr.first<=128&&addr.second>=0&&addr.second<=127,"Mapped address outside editor range");require(addresses.insert(addr).second,"Duplicate mapped address");
+        const auto prefix="Bank "+std::to_string(e.bank)+", Program "+std::to_string(e.program)+" ("+e.path.u8string()+"): ";
+        try{auto item=read(e);for(const auto& w:item.warnings)warnings.insert(prefix+w);programs.emplace(addr,std::move(item.project));}
+        catch(const sfzexport::NoSampleRegions& ex){warnings.insert(prefix+ex.what());}
+        catch(const std::exception& ex){throw std::runtime_error(prefix+ex.what());}
+        if(progress)progress->store(int(80*(i+1)/entries.size()));
+    }
+    sf2export::checkCancel(cancel);
+    if(programs.empty()){std::string report="No playable programs remain";for(const auto& w:warnings)report+="\n"+w;throw sfzexport::NoSampleRegions(report);}
+    auto result=finishLibraryImport(std::move(programs),std::move(warnings));
+    if(preferred){auto it=result.programs.find(*preferred);if(it!=result.programs.end())result.project=it->second;}
+    return result;
+}
 inline LibraryImport importSF2Library(const Path& path){
     sf2export::Source source(path);SF2ImportCache cache;Library programs;std::set<std::string> warnings;size_t zones=0;
     for(const auto& item:source.presets){const auto addr=item.first;require(addr.first>=0&&addr.first<=128&&addr.second>=0&&addr.second<=127,"SoundFont has a program outside the editor MIDI address range");

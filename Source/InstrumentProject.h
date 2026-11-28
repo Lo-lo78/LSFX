@@ -368,13 +368,14 @@ public:
     }
 };
 // Destination is a NEW directory; only referenced samples are copied.
-inline Path exportSFZ(const Project& p,const Path& directory) {
+inline Path exportSFZ(const Project& p,const Path& directory,const std::atomic<bool>* cancel=nullptr) {
+    sf2export::checkCancel(cancel);
     p.validate(true);require(std::filesystem::create_directory(directory),"SFZ destination folder already exists; choose a new name");
     try {
         require(std::filesystem::create_directory(directory/"Samples"),"Cannot create Samples folder");
         std::set<int> used;for(const auto& z:p.zones)used.insert(z.sample);
-        for(int i:used){const auto& s=p.samples[size_t(i)];writeNew(directory/"Samples"/sampleFilename(size_t(i),s),s.bytes->data(),s.bytes->size());}
-        auto dest=directory/std::filesystem::u8path(directory.filename().u8string()+".sfz");const auto text=sfzText(p);writeNew(dest,text.data(),text.size());return dest;
+        for(int i:used){sf2export::checkCancel(cancel);const auto& s=p.samples[size_t(i)];writeNew(directory/"Samples"/sampleFilename(size_t(i),s),s.bytes->data(),s.bytes->size());}
+        auto dest=directory/std::filesystem::u8path(directory.filename().u8string()+".sfz");const auto text=sfzText(p);writeNew(dest,text.data(),text.size());sf2export::checkCancel(cancel);return dest;
     } catch(...) {std::error_code ec;std::filesystem::remove_all(directory,ec);throw;}
 }
 // Export only committed slots, with a single shared pool. The working draft is

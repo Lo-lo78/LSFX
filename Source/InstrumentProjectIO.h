@@ -62,8 +62,8 @@ inline void writeProgramXml(juce::XmlElement& parent,const Project& p,const std:
     for(size_t i=0;i<p.samples.size();++i){auto* n=resources->createNewChildElement("Ref");n->setAttribute("id",refs.at(i));n->setAttribute("name",js(p.samples[i].name));n->setAttribute("root",p.samples[i].root);}
     for(const auto& z:p.zones){auto* n=zones->createNewChildElement("Zone");for(const auto& param:zoneParams)n->setAttribute(param.key,z.*param.member);for(const auto& g:z.nativeGenerators){auto* e=n->createNewChildElement("NativeGen");e->setAttribute("id",g.id);e->setAttribute("value",g.value);e->setAttribute("baseline",g.baseline);}for(const auto& m:z.mods){auto* e=n->createNewChildElement("Mod");e->setAttribute("source",m.source);e->setAttribute("dest",m.destination);e->setAttribute("amount",m.amount);e->setAttribute("secondary",m.secondary);e->setAttribute("transform",m.transform);e->setAttribute("sfz",int(m.sfz));}}
 }
-inline void saveProject(const Project& p,const juce::File& target,bool replaceKnownProject=false,const Library& programs={},bool forceSequential=false,std::optional<Address> activeAddress={}) {
-    const auto packed=packLibrary(p,programs);const auto& pool=packed.pool;require(target.hasFileExtension("lsfx-instrument"),"Invalid project extension");
+inline void saveProject(const Project& p,const juce::File& target,bool replaceKnownProject=false,const Library& programs={},bool forceSequential=false,std::optional<Address> activeAddress={},const std::atomic<bool>* cancel=nullptr) {
+    sf2export::checkCancel(cancel);const auto packed=packLibrary(p,programs);const auto& pool=packed.pool;require(target.hasFileExtension("lsfx-instrument"),"Invalid project extension");
     require(!target.exists()||(replaceKnownProject&&target.existsAsFile()),"Project exists; choose a new name");
     juce::XmlElement xml("LSFXInstrument");xml.setAttribute("version",5);xml.setAttribute("name",js(p.name));xml.setAttribute("format",p.format==Format::sf2?"sf2":"sfz");
     if(activeAddress){xml.setAttribute("activeBank",activeAddress->first);xml.setAttribute("activeProgram",activeAddress->second);}
@@ -85,6 +85,7 @@ inline void saveProject(const Project& p,const juce::File& target,bool replaceKn
     for(size_t i=0;i<pool.samples.size();++i){const auto& s=pool.samples[i];zip.addEntry(new juce::MemoryInputStream(s.bytes->data(),s.bytes->size(),false),s.extension=="flac"?0:6,"Samples/"+js(sampleFilename(i,s)),juce::Time::getCurrentTime());}
     {auto out=temp.getFile().createOutputStream();require(out&&out->openedOk(),"Cannot create project file");require(zip.writeToStream(*out,nullptr),"Cannot compress instrument project");out->flush();require(out->getStatus().wasOk(),"Cannot write instrument project");}
     }
+    sf2export::checkCancel(cancel);
     if(replaceKnownProject) require(temp.overwriteTargetFileWithTemporary(),"Cannot replace project");else installNew(temp.getFile(),target);
 }
 inline int intAttr(const juce::XmlElement& e,const char* key) {
@@ -151,9 +152,35 @@ public:
 };
 inline SourceImport importProjectProgram(const juce::File& file,int bank,int program){auto library=playableProject(openLibraryProject(file));auto it=library.find({bank,program});require(it!=library.end(),"Project program no longer exists");SourceImport result;result.project=std::move(it->second);return result;}
 
-inline juce::File exportInstrument(const Project& p,const juce::File& target) {
+// Snapshot the resolved map, not the base font or temporary playback paths.
+// A source address may be mapped more than once at different destinations.
+class MappedSourceReader {
+    struct Font { sf2export::Source source; SF2ImportCache cache; explicit Font(const Path& p):source(p){} };
+    std::map<Path,std::unique_ptr<Font>> fonts;
+    std::map<Path,Library> projects;
+    std::map<std::tuple<Path,int,int>,SourceImport> imported;
+public:
+    SourceImport read(const sf2export::Entry& e) {
+        auto file=fileOf(e.path); const bool sfz=file.hasFileExtension("sfz");
+        auto key=std::make_tuple(e.path,sfz?0:e.sourceBank,sfz?0:e.sourceProgram);
+        if(auto it=imported.find(key);it!=imported.end())return it->second;
+        SourceImport result;
+        if(file.hasFileExtension("sf2")) {
+            auto& font=fonts[e.path];if(!font)font=std::make_unique<Font>(e.path);
+            result=importSF2Program(font->source,e.sourceBank,e.sourceProgram,font->cache);
+        }else if(file.hasFileExtension("lsfx-instrument")){
+            auto it=projects.find(e.path);if(it==projects.end())it=projects.emplace(e.path,playableProject(openLibraryProject(file))).first;
+            auto slot=it->second.find({e.sourceBank,e.sourceProgram});require(slot!=it->second.end(),"Project program no longer exists");result.project=slot->second;
+        }else result=importLoadedSource(file,e.sourceBank,e.sourceProgram);
+        imported.emplace(std::move(key),result);return result;
+    }
+};
+inline LibraryImport importMappedLibrary(const std::vector<sf2export::Entry>& entries,std::optional<Address> preferred={},const std::atomic<bool>* cancel=nullptr,std::atomic<int>* progress=nullptr) {
+    MappedSourceReader reader;return importMappedPrograms(entries,[&](const sf2export::Entry& e){return reader.read(e);},preferred,cancel,progress);
+}
+inline juce::File exportInstrument(const Project& p,const juce::File& target,const std::atomic<bool>* cancel=nullptr) {
     p.validate(true);require(!target.exists(),"Destination exists; choose a new name");
-    if(target.hasFileExtension("sfz")){return fileOf(exportSFZ(p,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension()))));}
+    if(target.hasFileExtension("sfz")){return fileOf(exportSFZ(p,pathOf(target.getParentDirectory().getChildFile(target.getFileNameWithoutExtension())),cancel));}
     require(target.hasFileExtension("sf2"),"Invalid SF2 destination");juce::TemporaryFile temp(target);
     juce::AudioFormatManager formats;formats.registerBasicFormats();std::map<Path,size_t> indices;for(size_t i=0;i<p.samples.size();++i)indices.emplace(std::filesystem::u8path(sampleFilename(i,p.samples[i])),i);
     sfzexport::Report report;sfzexport::convertRegions(regions(p),p.name,pathOf(temp.getFile()),[&](const Path& key){auto it=indices.find(key);require(it!=indices.end(),"Invalid editor sample reference");return decode(formats,p.samples[it->second]);},report);

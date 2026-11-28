@@ -1,3 +1,9 @@
+# TEST57 — Universal main export and map transfer
+
+- Local portable InstrumentProjectTest passed: selected source and destination addresses differ, mixed native formats and preferred working program retained, repeated samples shared, unavailable program omitted without compacting addresses, single SFZ extraction, cancelled import and SFZ cleanup. SoundFontExportTest and SfzSoundFontExportTest regression passed, including large 105-kit conversion and PCM24/PCM16.
+- Added HybridProcessorSmoke coverage using native SF2, native SFZ and a saved embedded project in a resolved mixed map, save and reopen after deleting disposable sources, direct playback catalog, single mapped SF2-to-SFZ extraction and cancellation preserving an existing project. Not run locally: requires JUCE, FluidSynth and sfizz development dependencies.
+- Manual Windows/NVDA: Alt+E has four items, initial 24 bit, Escape returns to Export; select project export and verify saved addresses, selected draft and independent sources, open from Alt+O and editor. Select another channel/program and export Current program as SFZ; verify only that instrument and Samples, original sample depth, existing folder protected. Check Ctrl+C report and cancellation, source overwrite refused, focus after native dialog and completion. F1 Import current LSFX map, confirm replacement and warnings, check F6 focus and selected channel program, Ctrl+Shift+C report, Ctrl+S and reopen. Check original main map and previous project unchanged. Confirm F6 depth menu still has two items and individual SFZ export remains available.
+
 # TEST56 — Direct projects and large libraries
 
 - Local portable C++17 tests passed: SoundFontExportTest (capacity error simulated, actual split files and address checks, unsplittable program diagnostic), InstrumentProjectTest (5,000 zones per program, 35,000 committed zones, shared audio), SfzSoundFontExportTest (105-kit regression and missing regions); PCM24/PCM16 regression passed.

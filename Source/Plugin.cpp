@@ -66,7 +66,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST56";
+constexpr auto lsfxVersion="0.99.3 TEST57";
 constexpr auto lsfxReleaseDate="28 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -1526,10 +1526,11 @@ static void speak(juce::Component& source,const juce::String& message) {
 
 // Shared resolution chooser: both export paths use the same accessible JUCE menu.
 // A dismissed menu never starts an export. The callback runs after dismissal.
-static void showSoundFontDepthMenu(juce::Component& target,std::function<void(int)> selected) {
+static void showSoundFontDepthMenu(juce::Component& target,std::function<void(int)> selected,bool universal=false) {
     juce::PopupMenu menu;
-    menu.addItem(1,"24 bit");
-    menu.addItem(2,"16 bit");
+    menu.addItem(1,universal?"SoundFont, 24 bit":"24 bit");
+    menu.addItem(2,universal?"SoundFont, 16 bit":"16 bit");
+    if(universal){menu.addItem(3,"LSFX Instrument Project");menu.addItem(4,"Current program as SFZ");}
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target).withInitiallySelectedItem(1),
         [selected=std::move(selected)](int id){juce::MessageManager::callAsync([selected,id]{selected(id);});});
 }
@@ -1541,7 +1542,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST56":"LSFX 0.99.3 TEST56 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST57":"LSFX 0.99.3 TEST57 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1606,11 +1607,11 @@ public:
         panelText.onReturnKey=[this]{if(panelMode==Panel::name&&panelAction) {auto action=panelAction;action();}};
         panelText.onEscapeKey=[this]{cancelPanel();};
         panelLabel.setTitle("Preset information"); panelLabel.setJustificationType(juce::Justification::centredLeft); addAndMakeVisible(panelLabel);
-        setup(exportButton,"Export SoundFont",42); exportButton.setDescription("Choose 24 or 16 bit from the export menu. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
+        setup(exportButton,"Export",42); exportButton.setDescription("Export the map as SoundFont or instrument project, or the current program as SFZ. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",45); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nSF2.04 24-bit import, preview and export. Alt+E or Export SoundFont opens a 24/16 bit menu. In F6, Export SF2 library opens the same menu. Up/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nSF2.04 24-bit import, preview and export. Alt+E or Export opens a menu: 24 bit, 16 bit, LSFX Instrument Project, Current program as SFZ. F1 Import current LSFX map copies the playback map to the editor. In F6, Export SF2 library opens the 24/16 bit menu. Up/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -1758,9 +1759,9 @@ private:
     uint64_t noteEventSeen=0;
     std::map<int,lsfx::NoteAssignment> noteRows;
     juce::Rectangle<int> noteArea;
-    Keyed<juce::TextButton> exportButton{"Export SoundFont"},instrumentButton{"Instrument Editor"},libraryInfoButton{"Library information"};
+    Keyed<juce::TextButton> exportButton{"Export"},instrumentButton{"Instrument Editor"},libraryInfoButton{"Library information"};
     std::unique_ptr<InstrumentEditorPanel> instrumentPanel;
-    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message,report;bool splitNeeded=false;std::function<void()> retrySplit;};
+    struct ExportJob {std::atomic<bool> cancel{false},done{false}; std::atomic<int> progress{0}; juce::String message,report,label="SoundFont";bool splitNeeded=false;std::function<void()> retrySplit;};
     juce::String lastExportReport;
     std::shared_ptr<ExportJob> exportJob;
     std::thread exportThread;
@@ -2468,7 +2469,7 @@ private:
     void cancelPanel() {
         if(panelMode==Panel::none) return;
         if(panelMode==Panel::notes) {closePanel();return;}
-        if(panelMode==Panel::exportProgress&&exportJob) {if(!exportJob->done.load()) {exportJob->cancel.store(true); setPanelLabel("Cancelling SoundFont export..."); announce("Cancelling SoundFont export");} return;}
+        if(panelMode==Panel::exportProgress&&exportJob) {if(!exportJob->done.load()) {exportJob->cancel.store(true); setPanelLabel("Cancelling "+exportJob->label+" export..."); announce("Cancelling "+exportJob->label+" export");} return;}
         if(panelCancelAction) { auto action=panelCancelAction; action(); }
         else closePanel();
     }
@@ -2869,10 +2870,52 @@ private:
         showSoundFontDepthMenu(exportButton,[safe](int id){if(auto* e=safe.getComponent()){
             e->exportDepthMenuOpen=false;
             if(e->panelMode!=Panel::none||!e->isShowing()) return;
-            if(id!=1&&id!=2){e->returnTo(e->focusId(&e->exportButton));return;}
+            if(id<1||id>4){e->returnTo(e->focusId(&e->exportButton));return;}
             e->focus(e->exportButton);
-            e->browseExport(id==1);
-        }});
+            if(id<=2)e->browseExport(id==1);else e->prepareEditableExport(id==3);
+        }},true);
+    }
+    void prepareEditableExport(bool wholeMap) {
+        if(chooser||catalogBusy||importInProgress||exportJob||panelMode!=Panel::none)return;
+        const int from=focusId(&exportButton);auto snapshot=proc.getView();
+        if(snapshot.loading||!snapshot.ready||snapshot.presets.empty()){exportMessage("No ready map to export.",from);return;}
+        auto active=proc.current(selectedChannel());const auto* current=findPreset(snapshot.presets,active);
+        if(!wholeMap&&!current){exportMessage("The current channel has no mapped program.",from);return;}
+        std::optional<lsfx::instrument::Address> preferred;if(current)preferred=lsfx::instrument::Address{current->bank,current->program};
+        std::vector<lsfx::sf2export::Entry> entries;
+        for(const auto& p:snapshot.presets)if(wholeMap||pack(p.bank,p.program)==active)entries.push_back({exportPath(juce::File(p.path)),p.sourceBank,p.sourceProgram,p.bank,p.program});
+        std::vector<lsfx::sf2export::Path> sources;for(const auto& p:snapshot.presets)sources.push_back(exportPath(juce::File(p.path)));
+        auto name=wholeMap?juce::String("My Library"):juce::File::createLegalFileName(current->name);if(name.isEmpty()||name=="."||name=="..")name="Instrument";
+        auto begin=[this,wholeMap,entries=std::move(entries),sources=std::move(sources),preferred,name,from]() mutable {closePanel(&exportButton);browseEditableExport(wholeMap,std::move(entries),std::move(sources),preferred,name,from);};
+        showConfirmation(wholeMap?"Create an autonomous editable copy of the map? Unsupported SF2 or SFZ features may be approximated or omitted; see the export report. Original files stay unchanged.":"Export the current program as SFZ? Unsupported features may be approximated or omitted; see the export report. Original files stay unchanged.","Continue",std::move(begin),[this]{closePanel(&exportButton);},true);
+    }
+    void browseEditableExport(bool wholeMap,std::vector<lsfx::sf2export::Entry> entries,std::vector<lsfx::sf2export::Path> sources,std::optional<lsfx::instrument::Address> preferred,juce::String name,int from) {
+        const auto ext=wholeMap?juce::String("lsfx-instrument"):juce::String("sfz");
+        auto dir=recalledDirectory(wholeMap?"editorSaveDirectory":"editorExportSFZDirectory",juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+        chooser=std::make_unique<juce::FileChooser>(wholeMap?"Export LSFX Instrument Project":"Export current program as SFZ",dir.getChildFile(name+"."+ext),"*."+ext,true,false,this);
+        juce::Component::SafePointer<Editor> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|(wholeMap?juce::FileBrowserComponent::warnAboutOverwriting:0),[safe,wholeMap,entries=std::move(entries),sources=std::move(sources),preferred,ext,from](const juce::FileChooser& fc) mutable {
+            const auto file=fc.getResult();juce::MessageManager::callAsync([safe,wholeMap,file,entries=std::move(entries),sources=std::move(sources),preferred,ext,from]() mutable {if(auto* e=safe.getComponent()){
+                e->chooser.reset();if(file==juce::File{}){e->returnTo(from);return;}
+                if(!file.hasFileExtension(ext)){e->exportMessage("Please choose a filename ending in ."+ext+". Nothing was exported.",from);return;}
+                const auto dest=exportPath(file);for(const auto& source:sources){std::error_code ec;if(dest==source||std::filesystem::equivalent(dest,source,ec)){e->exportMessage("Cannot overwrite a mapped source. Choose a new filename.",from);return;}}
+                if(!wholeMap&&file.getParentDirectory().getChildFile(file.getFileNameWithoutExtension()).exists()){e->exportMessage("SFZ destination folder already exists. Choose a new name.",from);return;}
+                rememberDirectory(wholeMap?"editorSaveDirectory":"editorExportSFZDirectory",file);e->startEditableExport(wholeMap,file,std::move(entries),preferred,from);
+            }});
+        });
+    }
+    void startEditableExport(bool wholeMap,juce::File file,std::vector<lsfx::sf2export::Entry> entries,std::optional<lsfx::instrument::Address> preferred,int from) {
+        if(exportThread.joinable())exportThread.join();lastExportReport.clear();auto job=std::make_shared<ExportJob>();job->label=wholeMap?"Instrument project":"SFZ";exportJob=job;exportProgressShown=-1;
+        hideMainForPanel();hidePanelControls();panelMode=Panel::exportProgress;panelReturn=from;setPanelLabel("Exporting "+job->label+", 0 percent");panelCancel.setButtonText("Cancel");panelCancel.setTitle("Cancel");panelCancel.setDescription("Cancels export before installation");panelLabel.setVisible(true);panelCancel.setVisible(true);resized();repaint();focus(panelCancel);announce(panelLabel.getText());
+        const bool replace=file.existsAsFile();
+        try{exportThread=std::thread([job,wholeMap,file,entries=std::move(entries),preferred,replace]() mutable {using namespace lsfx::instrument;
+            try{job->report="Destination: "+file.getFullPathName()+"\nInstrument data only; main mixer, effects and routing are not baked into this export.\n";if(!wholeMap&&!entries.empty())job->report+="Bank "+juce::String(entries.front().bank)+", Program "+juce::String(entries.front().program)+"\n";auto result=importMappedLibrary(entries,preferred,&job->cancel,&job->progress);for(const auto& w:result.warnings)job->report+=js(w)+"\n";
+                if(wholeMap){auto active=preferred&&result.programs.count(*preferred)?*preferred:result.programs.begin()->first;saveProject(result.project,file,replace,result.programs,false,active,&job->cancel);job->message="Instrument project export completed. "+juce::String(int(result.programs.size()))+" programs, "+juce::String(int(entries.size()-result.programs.size()))+" programs omitted.";job->report+="Source formats retained; editable representation may approximate unsupported features.\nOutput bytes: "+juce::String(file.getSize());}
+                else{if(result.project.format==Format::sf2)job->report+="SF2 to SFZ: native generators, envelopes and MIDI modulators may be approximated or omitted.\n";auto output=exportInstrument(result.project,file,&job->cancel);job->message="SFZ export completed: "+output.getFileName();job->report+="SFZ file: "+output.getFullPathName();}
+                if(!result.warnings.empty())job->message+=" Conversion warnings: "+juce::String(int(result.warnings.size()))+".";job->progress.store(100);
+            }catch(const std::exception& ex){job->message=job->cancel.load()?juce::String("Export cancelled."):juce::String("Export failed: ")+juce::String::fromUTF8(ex.what());}catch(...){job->message="Export failed.";}job->done.store(true);
+        });}catch(...){job->message="Cannot start export worker.";job->done.store(true);}
+        juce::Component::SafePointer<Editor> safe(this);juce::Timer::callAfterDelay(150,[safe]{if(auto* e=safe.getComponent();e&&e->panelMode==Panel::exportProgress&&e->isShowing()&&e->getPeer()&&e->getPeer()->isFocused()){e->focus(e->panelCancel);e->announce(e->panelLabel.getText());}});
     }
     void browseExport(bool highResolution) {
         if(chooser||catalogBusy||importInProgress||exportJob||panelMode!=Panel::none) return;
@@ -2985,7 +3028,7 @@ private:
             auto text=exportJob->message;lastExportReport=text+"\n\n"+exportJob->report;exportJob.reset();if(lastExportReport.isNotEmpty())text+=" Press Control+C or Tab to Copy report for details.";
             if(panelMode==Panel::exportProgress) {if(lastExportReport.isNotEmpty()){panelOK.setButtonText("Copy report");panelOK.setTitle("Copy report");panelOK.setVisible(true);panelAction=[this]{juce::SystemClipboard::copyTextToClipboard(lastExportReport);announce("Export report copied");};resized();}setPanelLabel(text);panelCancel.setButtonText("OK");panelCancel.setTitle("OK");panelCancel.setDescription(text);if(hasKeyboardFocus(true)) {focus(panelCancel);announce(text);}}
         } else if(!exportJob->cancel.load()) {
-            int p=exportJob->progress.load();if(p/10!=exportProgressShown/10||exportProgressShown<0) {exportProgressShown=p;setPanelLabel("Exporting SoundFont, "+juce::String(p)+" percent");}
+            int p=exportJob->progress.load();if(p/10!=exportProgressShown/10||exportProgressShown<0) {exportProgressShown=p;setPanelLabel("Exporting "+exportJob->label+", "+juce::String(p)+" percent");}
         }
     }
     void browse() {
