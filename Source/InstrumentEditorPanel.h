@@ -30,10 +30,12 @@ public:
         details.setAccessible(false);details.setJustificationType(juce::Justification::centredLeft);addAndMakeVisible(details);
         message.setAccessible(false);message.setTitle("Instrument editor status");message.setJustificationType(juce::Justification::centredLeft);addAndMakeVisible(message);
         const auto& pos=draft.position;page=juce::jlimit(0,5,pos.page);modSource=pos.modSource;modRow=pos.modRow;modColumn=pos.modColumn;sampleIndex=pos.sample;zoneIndex=pos.zone;column=pos.parameter;modeIndex=juce::jlimit(0,3,pos.mode);startNote=juce::jlimit(0,127,pos.start);stepIndex=juce::jlimit(0,int(std::size(steps))-1,pos.step);lastFocus=pos.focus;bankIndex=std::clamp(pos.bank,0,128);programIndex=std::clamp(pos.program,0,127);
+        juce::StringArray hints;for(const auto* id:{"previousProgram","nextProgram","previousBank","nextBank"}){auto key=shortcuts.hint(id);if(key.isNotEmpty())hints.add(key+" "+juce::String(lsfx::shortcuts::definitions[size_t(lsfx::shortcuts::indexOf(id))].name).fromFirstOccurrenceOf(": ",false,false));}const auto keyHints=hints.joinIntoString("; ");
+        sampleCell.setDescription(keyHints);zoneCell.setDescription(keyHints);editProgram.setDescription("Choose any program, including empty slots. Enter opens Samples");
         updateAll();showPage(page,false);juce::Desktop::getInstance().addFocusChangeListener(this);
     }
     ~InstrumentEditorPanel() override {cancelExport.store(true);rememberPosition();juce::Desktop::getInstance().removeFocusChangeListener(this);stopTimer();chooser.reset();if(worker.joinable())worker.join();}
-    void activate(){if(!loadedSources.empty()){if(p().samples.empty()&&draft.programs.empty()&&draft.savedFile==juce::File{}){if(auto* active=findPreset(loadedSources,currentSourceCode))p().format=presetIsSfz(*active)?Format::sfz:Format::sf2;}page=0;lastFocus=10;}showPage(page,false);auto* c=rememberedControl();focus(*c);say(*c,c==&zoneCell?zoneContext()+", "+zoneText():c==&sampleCell?sampleText():c==&modCell?modText():c==&projectBank?projectBank.getText():c==&projectProgram?projectProgram.getText():c==&editBank?editBank.getText():c==&editProgram?editProgram.getText():c->getTitle());refreshPreview();startTimerHz(5);}
+    void activate(){if(!loadedSources.empty()){if(p().samples.empty()&&draft.programs.empty()&&draft.savedFile==juce::File{}){if(auto* active=findPreset(loadedSources,currentSourceCode))p().format=presetIsSfz(*active)?Format::sfz:Format::sf2;}page=0;lastFocus=10;}showPage(page,false);auto* c=rememberedControl();focus(*c);say(*c,(c==&zoneCell?zoneContext()+", "+zoneText():c==&sampleCell?sampleText():c==&modCell?modText():c==&projectBank?projectBank.getText():c==&projectProgram?projectProgram.getText():c==&editBank?editBank.getText():c==&editProgram?editProgram.getText():c->getTitle())+themeSuffix());refreshPreview();startTimerHz(5);}
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff202429));
         if(picking&&!pickerZones.empty()&&!gridBounds.isEmpty()){g.setFont(juce::FontOptions(15.0f));const int first=(pickerIndex/8)*8;for(int j=first;j<std::min(first+8,int(pickerZones.size()));++j){const auto& z=p().zones[size_t(pickerZones[size_t(j)])];auto cell=juce::Rectangle<int>(gridBounds.getX(),gridBounds.getY()+(j-first)*30,gridBounds.getWidth(),30).reduced(2);g.setColour(j==pickerIndex?juce::Colour(0xff3d536c):juce::Colour(0xff2b3036));g.fillRoundedRectangle(cell.toFloat(),3);g.setColour(juce::Colours::white);g.drawFittedText("Zone "+juce::String(pickerZones[size_t(j)]+1)+", keys "+juce::String(z.low)+"–"+juce::String(z.high)+", velocity "+juce::String(z.lowVel)+"–"+juce::String(z.highVel),cell.reduced(5,1),juce::Justification::centredLeft,1);}return;}
@@ -58,6 +60,24 @@ public:
     }
 private:
     Draft& draft;std::function<void()> closeAction;
+    lsfx::shortcuts::Settings shortcuts=lsfx::shortcuts::Settings::load();
+    std::array<bool,3> keyboardModes{keyboardTheme("zones"),keyboardTheme("destination"),keyboardTheme("source")};
+    bool keyboardActive() const {return page>=2&&page<=4&&keyboardModes[size_t(page-2)];}
+    juce::String themeSuffix() const {return keyboardActive()?juce::String(", Keyboard"):juce::String{};}
+    bool handleKeyboardGrid(int key,bool alt,bool ctrl,bool shift,juce::Component* origin){
+        if(!keyboardActive()||ctrl||shift||!(origin==&zoneCell||origin==&modCell))return false;
+        using K=juce::KeyPress;using namespace lsfx::parameterKeyboard;
+        const bool zone=origin==&zoneCell;
+        const int count=zone?(p().zones.empty()?0:int(parameters().size())):int(filteredMods().size())*modColumns();
+        const int current=zone?column:modRow*modColumns()+modColumn;
+        int target=-1;
+        if(alt&&(key==K::upKey||key==K::downKey))target=blockTarget(current,key==K::upKey?-1:1,count);
+        else if(!alt&&keyOffset(key)>=0)target=keyTarget(current,keyOffset(key),count);
+        else if(!alt&&(key==K::upKey||key==K::downKey||key==K::leftKey||key==K::rightKey||key==K::pageUpKey||key==K::pageDownKey||key==K::homeKey||key==K::endKey||key==K::backspaceKey)){
+            if(zone)editZone(key);else if(key!=K::backspaceKey||modColumn==1)editMod(key,true,false);return true;
+        }else return false;
+        if(target>=0&&target!=current){if(zone)column=target;else{modRow=target/modColumns();modColumn=target%modColumns();}updateAll();say(*origin,zone?zoneText():modText());}return true;
+    }
     std::function<void(const Project&,int)> previewAction;std::function<juce::String()> statusAction;std::function<void()> panicAction;
     int rawSample=-1;juce::String previousPreviewStatus;
     void refreshPreview(){rawSample=-1;previewAction(p(),-1);}
@@ -117,7 +137,7 @@ private:
         juce::Timer::callAfterDelay(150,[safe]{if(auto* e=safe.getComponent())e->tryExportReturn();});
     }
     void showPage(int n,bool grab=true){if(busy&&grab)return;if(n!=1&&rawSample>=0)refreshPreview();if(n==4&&page==2&&!sfzMode()){auto params=parameters();if(column>=0&&column<int(params.size())&&(params[size_t(column)]->member==&Zone::lowVel||params[size_t(column)]->member==&Zone::highVel))modSource=2;}else if(n==4&&page==3){auto rows=filteredMods();if(!rows.empty())modSource=p().zones[size_t(zoneIndex)].mods[size_t(rows[size_t(std::clamp(modRow,0,int(rows.size())-1))])].source&255;}picking=false;sourcePicking=false;loadedPicker.setVisible(false);page=juce::jlimit(0,5,n);
-        std::array<juce::Component*,10> a{&format,&editBank,&editProgram,&name,&newProject,&importInstrumentButton,&importLibraryButton,&importMapButton,&openProject,&newInstrument};std::array<juce::Component*,6> b{&sampleCell,&importButton,&mappingMode,&chromaticStart,&removeSample,&addZoneButton};std::array<juce::Component*,3> c{&zoneCell,&duplicateZone,&deleteZone};std::array<juce::Component*,7> d{&projectBank,&projectProgram,&saveButton,&saveAsButton,&exportButton,&exportSfzButton,&libraryInfoButton};for(auto* p:a)p->setVisible(page==0);for(auto* p:b)p->setVisible(page==1);for(auto* p:c)p->setVisible(page==2);for(auto* p:d)p->setVisible(page==5);zonePicker.setVisible(false);modCell.setVisible(page==3||page==4);sourceCell.setVisible(page==4);updateAll();resized();if(grab){focus(primary());say(primary(),page==0?format.getButtonText():page==1?sampleText():page==2?zoneContext()+", "+zoneText():page==3?modText():page==4?sourceCell.getButtonText():projectBank.getText());}}
+        std::array<juce::Component*,10> a{&format,&editBank,&editProgram,&name,&newProject,&importInstrumentButton,&importLibraryButton,&importMapButton,&openProject,&newInstrument};std::array<juce::Component*,6> b{&sampleCell,&importButton,&mappingMode,&chromaticStart,&removeSample,&addZoneButton};std::array<juce::Component*,3> c{&zoneCell,&duplicateZone,&deleteZone};std::array<juce::Component*,7> d{&projectBank,&projectProgram,&saveButton,&saveAsButton,&exportButton,&exportSfzButton,&libraryInfoButton};for(auto* p:a)p->setVisible(page==0);for(auto* p:b)p->setVisible(page==1);for(auto* p:c)p->setVisible(page==2);for(auto* p:d)p->setVisible(page==5);zonePicker.setVisible(false);modCell.setVisible(page==3||page==4);sourceCell.setVisible(page==4);updateAll();resized();if(grab){focus(primary());say(primary(),(page==0?format.getButtonText():page==1?sampleText():page==2?zoneContext()+", "+zoneText():page==3?modText():page==4?sourceCell.getButtonText():projectBank.getText())+themeSuffix());}}
     Project& p(){return draft.project;}const Project& p() const{return draft.project;}
     juce::String sampleText() const {if(p().samples.empty())return "No samples. Enter to import";auto& s=p().samples[size_t(sampleIndex)];return "Sample "+juce::String(sampleIndex+1)+" of "+juce::String(int(p().samples.size()))+", "+lsfx::instrument::js(s.name)+", Root "+juce::String(s.root);}
     using Param=lsfx::instrument::ZoneParam;
@@ -145,7 +165,7 @@ private:
         else {v=juce::String(n);if(*param.unit)v+=" "+juce::String(param.unit);}
         return juce::String(param.name)+", "+v;
     }
-    juce::String zoneText() const {return p().zones.empty()?juce::String("No mapping zones. Import audio on F2"):parameterText(column);}
+    juce::String zoneText() const {return p().zones.empty()?juce::String("No mapping zones. Open Samples to import audio"):parameterText(column);}
     void syncSample(){if(!p().zones.empty())sampleIndex=p().zones[size_t(std::clamp(zoneIndex,0,int(p().zones.size())-1))].sample;}
     
     void moveZone(int d,juce::Component* origin){if(p().zones.empty())return;int n=std::clamp(zoneIndex+d,0,int(p().zones.size())-1);if(n==zoneIndex)return;zoneIndex=n;if(rawSample>=0)refreshPreview();updateAll();say(*origin,zoneContext()+", "+(page==2?zoneText():page==3||page==4?modText():lsfx::instrument::js(p().samples[size_t(p().zones[size_t(zoneIndex)].sample)].name)));}
@@ -233,18 +253,30 @@ private:
         else if(member==&Zone::loopMode)hi=p().format==Format::sf2?2:3;else if(member==&Zone::startFrame)hi=end;else if(member==&Zone::endFrame)hi=last;else if(member==&Zone::loopStart){lo=p().format==Format::sf2&&z.loopMode?0:z.startFrame;hi=lsfx::instrument::effectiveLoopEnd(z,sample);}else if(member==&Zone::loopEnd)hi=p().format==Format::sf2&&z.loopMode?last:end;
         int64_t n=z.*member;int step=(member==&Zone::sample||member==&Zone::loopMode||member==&Zone::trigger||member==&Zone::offMode||member==&Zone::filterType||member==&Zone::sustainSwitch)?1:steps[stepIndex];if(member==&Zone::level&&p().format==Format::sf2)step*=4;if(code==juce::KeyPress::backspaceKey)n=param.def;else if(code==juce::KeyPress::homeKey)n=hi;else if(code==juce::KeyPress::endKey)n=lo;else if(code==juce::KeyPress::upKey)n+=step;else if(code==juce::KeyPress::downKey)n-=step;else if(code==juce::KeyPress::pageUpKey)n+=step*10;else if(code==juce::KeyPress::pageDownKey)n-=step*10;else return;n=std::clamp<int64_t>(n,lo,hi);if(n==z.*member&&!(code==juce::KeyPress::backspaceKey&&std::any_of(z.nativeGenerators.begin(),z.nativeGenerators.end(),[&](const auto& g){return lsfx::instrument::nativeGeneratorMember(g.id)==member;})))return;z.*member=int(n);z.nativeGenerators.erase(std::remove_if(z.nativeGenerators.begin(),z.nativeGenerators.end(),[&](const auto& g){return lsfx::instrument::nativeGeneratorMember(g.id)==member;}),z.nativeGenerators.end());
         if(member==&Zone::sample){z.startFrame=z.loopStart=z.offsetRandom=0;z.endFrame=z.loopEnd=-1;}lsfx::instrument::clampFrames(z,p().samples[size_t(z.sample)],p().format);snapshot();p().zones[size_t(zoneIndex)]=z;changed();say(zoneCell,zoneText());}
-    bool handle(const juce::KeyPress& k,juce::Component* origin){if(chooser||exportDepthMenuOpen)return false;const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
+    bool handle(const juce::KeyPress& input,juce::Component* origin){if(chooser||exportDepthMenuOpen)return false;
+        auto k=input;
+        if(!busy&&!confirmAction&&!sourcePicking&&!picking){
+            // Native text editing is never routed through zone copy/undo shortcuts.
+            const auto chord=lsfx::shortcuts::fromKey(input);
+            if(origin==&name&&chord.mods==0&&chord.code==juce::KeyPress::backspaceKey)return false;
+            if(origin==&name&&(chord.mods==lsfx::shortcuts::ctrl||chord.mods==(lsfx::shortcuts::ctrl|lsfx::shortcuts::shift))&&juce::String("ACVXYZ").containsChar(juce::juce_wchar(chord.code)))return false;
+            if(!shortcuts.translate(input,2,k))return true;
+        }
+        const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
         if(busy){if(cancellableExport&&key==juce::KeyPress::escapeKey){cancelExport.store(true);notify("Cancelling operation");}return true;}
         exportReturnPending=false;
         if(ctrl&&shift&&!alt&&ch=='c'){auto report=page==5&&lastEditorExportReport.isNotEmpty()?lastEditorExportReport:lastImportReport;if(report.isNotEmpty()){juce::SystemClipboard::copyTextToClipboard(report);notify("Editor report copied");return true;}}
         if(confirmAction){if(!alt&&!ctrl&&key==juce::KeyPress::escapeKey){finishConfirm(false);return true;}if(!alt&&!ctrl&&key==juce::KeyPress::tabKey){focus(origin==&cancelButton?static_cast<juce::Component&>(confirmButton):static_cast<juce::Component&>(cancelButton));return true;}if(!alt&&!ctrl&&(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey)){finishConfirm(origin==&confirmButton);return true;}return true;}
         if(sourcePicking){if(alt||ctrl)return true;if(key==juce::KeyPress::escapeKey){if(sourceFromDisk)skipLoadedSource();else showPage(0);return true;}if(key==juce::KeyPress::tabKey){if(shift&&!sourceFromDisk)showPage(0);else skipLoadedSource();return true;}if(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey){acceptLoadedSource();return true;}navigateLoadedSource(key);return true;}
-        if(!alt&&!ctrl){if(key==juce::KeyPress::F1Key){showPage(0);return true;}if(key==juce::KeyPress::F2Key){showPage(1);return true;}if(key==juce::KeyPress::F3Key){showPage(2);return true;}if(key==juce::KeyPress::F4Key){showPage(3);return true;}if(key==juce::KeyPress::F5Key){showPage(4);return true;}if(key==juce::KeyPress::F6Key){showPage(5);return true;}if(key==juce::KeyPress::escapeKey){if(picking)showPage(1);else closeEditor();return true;}}
+        if(page>=2&&page<=4&&ctrl&&alt&&!shift&&ch=='k'){
+            auto& mode=keyboardModes[size_t(page-2)];mode=!mode;static constexpr const char* ids[]={"zones","destination","source"};setKeyboardTheme(ids[page-2],mode);auto& target=page==2?static_cast<juce::Component&>(zoneCell):static_cast<juce::Component&>(modCell);focus(target);say(target,mode?"Keyboard":"Standard");return true;
+        }
+        if(!alt&&!ctrl){if(!shift&&key==juce::KeyPress::F1Key){showPage(0);return true;}if(!shift&&key==juce::KeyPress::F2Key){showPage(1);return true;}if(!shift&&key==juce::KeyPress::F3Key){showPage(2);return true;}if(!shift&&key==juce::KeyPress::F4Key){showPage(3);return true;}if(!shift&&key==juce::KeyPress::F5Key){showPage(4);return true;}if(!shift&&key==juce::KeyPress::F6Key){showPage(5);return true;}if(key==juce::KeyPress::escapeKey){if(picking)showPage(1);else closeEditor();return true;}}
         if(ctrl&&!alt&&key==juce::KeyPress::tabKey){showPage((page+(shift?5:1))%6);return true;}
-        if(ctrl&&!alt&&key==juce::KeyPress::returnKey){panicAction();return true;}
+        if(ctrl&&!alt&&!shift&&key==juce::KeyPress::returnKey){panicAction();return true;}
         if(ctrl&&!alt&&ch=='s'){save(shift);return true;}
-        if(origin!=&name&&ctrl&&!alt&&(ch=='z'||ch=='y')){history(ch=='y'||shift);return true;}
-        if(alt&&!ctrl&&ch=='i'){showPage(1);browseImport();return true;}
+        if(origin!=&name&&ctrl&&!alt&&(ch=='z'||(ch=='y'&&!shift))){history(ch=='y'||shift);return true;}
+        if(alt&&!ctrl&&!shift&&ch=='i'){showPage(1);browseImport();return true;}
         const bool nav=key==juce::KeyPress::upKey||key==juce::KeyPress::downKey||key==juce::KeyPress::leftKey||key==juce::KeyPress::rightKey||key==juce::KeyPress::pageUpKey||key==juce::KeyPress::pageDownKey||key==juce::KeyPress::homeKey||key==juce::KeyPress::endKey;
         if(origin==&editBank||origin==&editProgram){
             const bool bank=origin==&editBank;
@@ -264,6 +296,7 @@ private:
         if((origin==&sourceCell||origin==&modCell)&&!alt&&ctrl&&!shift&&key==juce::KeyPress::insertKey){addDefaultMods();return true;}
         if(origin==&sourceCell&&!alt&&!ctrl&&key==juce::KeyPress::insertKey){focus(modCell);addMod();return true;}
         if(origin==&sourceCell&&!alt&&!ctrl&&nav){if(key==juce::KeyPress::upKey||key==juce::KeyPress::downKey)changeSource(key==juce::KeyPress::upKey?-1:1);else if(key==juce::KeyPress::pageUpKey||key==juce::KeyPress::pageDownKey)changeSource(key==juce::KeyPress::pageUpKey?-10:10);else if(key==juce::KeyPress::homeKey||key==juce::KeyPress::endKey){int n=key==juce::KeyPress::homeKey?sources().front():sources().back();if(n!=modSource){modSource=n;modRow=0;updateAll();say(sourceCell,sourceCell.getButtonText());}}return true;}
+        if(handleKeyboardGrid(key,alt,ctrl,shift,origin))return true;
         if(origin==&modCell){if(nav){editMod(key,alt,ctrl);return true;}if(!alt&&!ctrl&&key==juce::KeyPress::insertKey){addMod();return true;}if(!alt&&!ctrl&&key==juce::KeyPress::deleteKey){deleteMod();return true;}if(!alt&&!ctrl&&key==juce::KeyPress::backspaceKey){if(modColumn==1)editMod(key,true,false);return true;}if(!alt&&!ctrl&&(key==juce::KeyPress::returnKey||key==juce::KeyPress::spaceKey)){say(modCell,modText());return true;}}
         if(origin==&mappingMode&&!ctrl&&nav){changeMode(key==juce::KeyPress::upKey||key==juce::KeyPress::rightKey?1:-1);return true;}
         if(origin==&chromaticStart&&!ctrl&&nav){changeStart(key==juce::KeyPress::upKey||key==juce::KeyPress::rightKey?1:-1);return true;}
@@ -335,7 +368,7 @@ private:
         const auto& pos=draft.position;sampleIndex=pos.sample;zoneIndex=pos.zone;column=pos.parameter;modeIndex=pos.mode;startNote=pos.start;stepIndex=pos.step;modSource=pos.modSource;modRow=pos.modRow;modColumn=pos.modColumn;
         pickerZones.clear();pickerIndex=0;sourceChoices.clear();sourceChoiceIndex=0;bankIndex=first.first;programIndex=first.second;draft.activeProgram=first;
         name.setText(lsfx::instrument::js(p().name),false);refreshPreview();showPage(sf2?5:1,false);updateProgramList();
-        if(sf2){focus(projectProgram);notify("Imported "+juce::String(int(count))+" programs. "+projectBank.getText()+", "+projectProgram.getText()+". Space edits selected program. F2 edits the current instrument");}
+        if(sf2){focus(projectProgram);notify("Imported "+juce::String(int(count))+" programs. "+projectBank.getText()+", "+projectProgram.getText()+". Space edits selected program. Samples edits the current instrument");}
         else{focus(sampleCell);notify("SFZ imported into Bank 000, Program 000. "+sampleText());}
     }
     void importCurrentMap(){

@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
+
+namespace lsfx::shortcuts
+{
+// Stable command IDs, not display names or row numbers, are persisted.
+struct Chord
+{
+    int code = 0, mods = 0;
+    bool operator== (const Chord& other) const { return code == other.code && mods == other.mods; }
+    bool operator!= (const Chord& other) const { return !(*this == other); }
+};
+inline constexpr Chord disabledChord {};
+constexpr int alt = juce::ModifierKeys::altModifier;
+constexpr int ctrl = juce::ModifierKeys::ctrlModifier;
+constexpr int shift = juce::ModifierKeys::shiftModifier;
+constexpr int command = juce::ModifierKeys::commandModifier;
+constexpr int modifierMask = alt | ctrl | shift | command;
+using K = juce::KeyPress;
+struct Definition { const char* id; const char* name; Chord original; int scope; };
+inline const std::array definitions {
+    Definition {"theme", "Toggle Standard / Keyboard theme", {'K', ctrl | alt}, 3},
+    Definition {"open", "Open file", {'O', alt}, 1},
+    Definition {"grid", "Open general parameters", {'L', alt}, 1},
+    Definition {"channel", "MIDI channel / Notes: MIDI learn", {'M', alt}, 5},
+    Definition {"bank", "Bank", {'K', alt}, 1},
+    Definition {"program", "Program", {'P', alt}, 1},
+    Definition {"master", "Master output gain", {'G', alt}, 1},
+    Definition {"gains", "Channel gains", {'U', alt}, 1},
+    Definition {"routing", "Output routing", {'R', alt}, 1},
+    Definition {"initialize", "Initialize", {'I', alt}, 1},
+    Definition {"about", "About", {'A', alt}, 1},
+    Definition {"export", "Export", {'E', alt}, 1},
+    Definition {"instrument", "Instrument Editor", {'T', alt}, 1},
+    Definition {"status", "Status", {'S', alt}, 1},
+    Definition {"browser", "Preset browser / close browser", {'B', alt}, 9},
+    Definition {"value", "Parameter value", {'V', alt}, 1},
+    Definition {"close", "Close parameters / browser / About", {'C', alt}, 25},
+    Definition {"notes", "Open / close note assignments", {K::returnKey, alt}, 5},
+    Definition {"panic", "All sounds off", {K::returnKey, ctrl}, 7},
+    Definition {"midiReset", "MIDI reset", {'M', ctrl | alt}, 5},
+    Definition {"save", "Save preset / instrument project", {'S', ctrl}, 3},
+    Definition {"saveAs", "Save as", {'S', ctrl | shift}, 3},
+    Definition {"up", "Increase value / previous Keyboard block", {K::upKey, alt}, 7},
+    Definition {"down", "Decrease value / next Keyboard block", {K::downKey, alt}, 7},
+    Definition {"stepDown", "Decrease Step", {K::leftKey, alt}, 7},
+    Definition {"stepUp", "Increase Step", {K::rightKey, alt}, 7},
+    Definition {"largeUp", "Increase value (large)", {K::pageUpKey, alt}, 7},
+    Definition {"largeDown", "Decrease value (large)", {K::pageDownKey, alt}, 7},
+    Definition {"maximum", "Maximum value", {K::homeKey, alt}, 7},
+    Definition {"minimum", "Minimum value", {K::endKey, alt}, 7},
+    Definition {"first", "First grid position", {K::homeKey, ctrl}, 7},
+    Definition {"last", "Last grid position", {K::endKey, ctrl}, 7},
+    Definition {"page1", "Instrument: Project and instrument", {K::F1Key, 0}, 2},
+    Definition {"page2", "Instrument: Samples", {K::F2Key, 0}, 2},
+    Definition {"page3", "Instrument: Zone parameters", {K::F3Key, 0}, 2},
+    Definition {"page4", "Instrument: Modulation by destination", {K::F4Key, 0}, 2},
+    Definition {"page5", "Instrument: Modulation by source", {K::F5Key, 0}, 2},
+    Definition {"page6", "Instrument: Library and export", {K::F6Key, 0}, 2},
+    Definition {"nextPage", "Instrument: next page", {K::tabKey, ctrl}, 2},
+    Definition {"prevPage", "Instrument: previous page", {K::tabKey, ctrl | shift}, 2},
+    Definition {"importAudio", "Instrument: import samples", {'I', alt}, 2},
+    Definition {"undo", "Instrument: undo", {'Z', ctrl}, 2},
+    Definition {"redo", "Instrument: redo", {'Y', ctrl}, 2},
+    Definition {"redoAlt", "Instrument: redo (alternate)", {'Z', ctrl | shift}, 2},
+    Definition {"copyReport", "Instrument: copy report", {'C', ctrl | shift}, 2},
+    Definition {"duplicate", "Instrument: duplicate zone", {'D', ctrl}, 2},
+    Definition {"copyZone", "Instrument: copy zone", {'C', ctrl}, 2},
+    Definition {"pasteZone", "Instrument: paste zone", {'V', ctrl}, 2},
+    Definition {"previousProgram", "Instrument: Previous project program", {K::upKey, ctrl | shift}, 2},
+    Definition {"nextProgram", "Instrument: Next project program", {K::downKey, ctrl | shift}, 2},
+    Definition {"previousBank", "Instrument: Previous project bank", {K::upKey, ctrl | alt}, 2},
+    Definition {"nextBank", "Instrument: Next project bank", {K::downKey, ctrl | alt}, 2},
+    Definition {"previousZone", "Instrument: Previous zone", {K::upKey, ctrl}, 2},
+    Definition {"nextZone", "Instrument: Next zone", {K::downKey, ctrl}, 2},
+    Definition {"defaultMods", "Instrument: Add default modulators", {K::insertKey, ctrl}, 2},
+    Definition {"renamePreset", "Browser: rename preset", {K::F2Key, 0}, 8},
+    Definition {"newFolder", "Browser: new folder", {'N', ctrl}, 8},
+    Definition {"browserMenu", "Browser: context menu", {K::F10Key, shift}, 8},
+    Definition {"reset", "Reset parameter / browser parent", {K::backspaceKey, 0}, 15},
+    Definition {"exportReport", "Export: copy report", {'C', ctrl}, 32}
+};
+inline Chord fromKey (const K& key)
+{
+    int code = key.getKeyCode();
+    int mods = key.getModifiers().getRawFlags() & modifierMask;
+    // Some Windows control-key messages use ASCII control codes for letters.
+    if ((mods & (ctrl | command)) && (code == 14 || code == 19)) code += 'A' - 1;
+    if (!(code >= K::F1Key && code <= K::F12Key) && code >= 'a' && code <= 'z') code -= 'a' - 'A';
+    return {code, mods};
+}
+inline K toKey (Chord chord)
+{
+    auto character = chord.code >= K::F1Key && chord.code <= K::F12Key ? 0
+                   : chord.code >= 'A' && chord.code <= 'Z' ? chord.code + 'a' - 'A'
+                   : chord.code >= 32 && chord.code <= 126 ? chord.code : 0;
+    return K (chord.code, juce::ModifierKeys (chord.mods), static_cast<juce::juce_wchar> (character));
+}
+inline juce::String name (Chord chord) { return chord == disabledChord ? juce::String ("Disabled") : toKey (chord).getTextDescription(); }
+inline int indexOf (const char* id)
+{
+    for (size_t i = 0; i < definitions.size(); ++i)
+        if (juce::String (definitions[i].id) == id) return static_cast<int> (i);
+    return -1;
+}
+inline bool isFunctionKey (int code) { return code >= K::F1Key && code <= K::F12Key; }
+inline bool assignable (Chord chord, int row)
+{
+    if (chord == disabledChord) return true;
+    if ((chord.mods & ~modifierMask) != 0) return false;
+    // The existing command defaults are valid, including the few reserved navigation chords.
+    if (row >= 0 && chord == definitions[static_cast<size_t>(row)].original) return true;
+    // Modified navigation may be exchanged. Bare navigation and native text keys remain reserved.
+    for (const auto& entry : definitions) if (chord == entry.original && chord.mods != 0
+        && !((chord.mods == ctrl || chord.mods == command || chord.mods == (ctrl | shift))
+             && chord.code >= 'A' && chord.code <= 'Z' && juce::String("ACVXYZ").containsChar(juce::juce_wchar(chord.code)))) return true;
+    if (chord.code == K::F4Key && (chord.mods & alt)) return false;
+    if (isFunctionKey (chord.code)) return true;
+    const bool letter = chord.code >= 'A' && chord.code <= 'Z';
+    const bool digit = chord.code >= '0' && chord.code <= '9';
+    if (!(letter || digit) || !(chord.mods & (alt | ctrl | command))) return false;
+    // Protect ordinary native text editing.
+    if ((chord.mods == ctrl || chord.mods == command || chord.mods == (ctrl | shift)) && letter
+        && juce::String ("ACVXYZ").containsChar (static_cast<juce::juce_wchar> (chord.code))) return false;
+    return true;
+}
+class Settings
+{
+public:
+    Settings() { reset(); }
+    void reset() { for (size_t i = 0; i < values.size(); ++i) values[i] = definitions[i].original; }
+    Chord get (int row) const { return values[static_cast<size_t> (row)]; }
+    Chord get (const char* id) const { const auto row = indexOf (id); return row >= 0 ? get (row) : Chord {}; }
+    juce::String hint (const char* id) const
+    {
+        const auto chord = get (id);
+        return chord == disabledChord ? juce::String {} : name (chord);
+    }
+    int searchNext (Chord chord, int current) const
+    {
+        if (chord == disabledChord) return -1;
+        const int count=static_cast<int>(values.size());
+        for(int i=1;i<=count;++i){const int row=(current+i+count)%count;if(values[static_cast<size_t>(row)]==chord)return row;}
+        return -1;
+    }
+    int assigned (Chord chord, int scope = 63) const
+    {
+        if (chord == disabledChord) return -1;
+        for (size_t i = 0; i < values.size(); ++i) if ((definitions[i].scope & scope) && values[i] == chord) return static_cast<int> (i);
+        return -1;
+    }
+    int original (Chord chord, int scope = 63) const
+    {
+        for (size_t i = 0; i < definitions.size(); ++i)
+            if ((definitions[i].scope & scope) && definitions[i].original == chord) return static_cast<int> (i);
+        return -1;
+    }
+    juce::String change (int row, Chord chord)
+    {
+        if (! juce::isPositiveAndBelow (row, static_cast<int> (values.size()))) return "Select a command first";
+        if (! assignable (chord, row)) return "Reserved or unsupported shortcut";
+        const int conflict = assigned (chord, definitions[static_cast<size_t> (row)].scope);
+        if (conflict >= 0 && conflict != row)
+            return "Shortcut already used by " + juce::String (definitions[static_cast<size_t> (conflict)].name);
+        values[static_cast<size_t> (row)] = chord;
+        return {};
+    }
+    // Returns false for a former shortcut that has been disabled or moved.
+    bool translate (const K& input, int scope, K& output) const
+    {
+        const auto chord = fromKey(input);
+        const int row = assigned(chord, scope);
+        if (row >= 0) {
+            const auto originalChord = definitions[static_cast<size_t>(row)].original;
+            output = originalChord == chord ? input : toKey(originalChord);
+            return true;
+        }
+        if (original(chord, scope) >= 0) return false;
+        output = input; return true;
+    }
+    static juce::File file()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+            .getChildFile ("Lo-lo").getChildFile ("LSFX").getChildFile ("shortcuts.xml");
+    }
+    static Settings load (const juce::File& location = file())
+    {
+        Settings result;
+        auto xml = juce::XmlDocument::parse (location);
+        if (xml == nullptr || ! xml->hasTagName ("SHORTCUTS")) return result;
+        for (auto* child = xml->getFirstChildElement(); child != nullptr; child = child->getNextElement())
+        {
+            if (! child->hasTagName ("KEY")) continue;
+            const int row = indexOf (child->getStringAttribute ("id").toRawUTF8());
+            if (row < 0) continue;
+            if (! child->hasAttribute ("code") || ! child->hasAttribute ("mods")) return Settings {};
+            const Chord chord {child->getIntAttribute ("code"), child->getIntAttribute ("mods")};
+            if (! assignable (chord, row)) return Settings {};
+            result.values[static_cast<size_t> (row)] = chord;
+        }
+        // Validate the completed snapshot, so swapped keys load correctly.
+        for (size_t i = 0; i < result.values.size(); ++i)
+            for (size_t j = i + 1; j < result.values.size(); ++j)
+                if ((definitions[i].scope & definitions[j].scope) && result.values[i] == result.values[j] && result.values[i] != disabledChord) return Settings {};
+        return result;
+    }
+    bool save (const juce::File& destination = file()) const
+    {
+        juce::XmlElement xml ("SHORTCUTS");
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            auto* child = xml.createNewChildElement ("KEY");
+            child->setAttribute ("id", definitions[i].id);
+            child->setAttribute ("code", values[i].code);
+            child->setAttribute ("mods", values[i].mods);
+        }
+        if (destination.getParentDirectory().createDirectory().failed()) return false;
+        return destination.replaceWithText (xml.toString());
+    }
+private:
+    std::array<Chord, definitions.size()> values {};
+};
+}

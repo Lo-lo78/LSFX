@@ -1,5 +1,9 @@
 # LSFX development history (historical TEST builds, not current instructions)
 
+## 0.99.4 — 29 November 2026
+
+Adds persistent independent Standard/Keyboard navigation in general parameters and editor pages F3–F5, and an accessible contextual shortcut editor. No changes to the synthesis, sample import/export or serialization implementation. Windows build and NVDA validation pending.
+
 ## 0.99.3 — 29 November 2026
 
 Promotes TEST57, confirmed working by the user. Release metadata, About and both current user guides updated; no synthesis, routing, conversion or serialization changes. [Historical TEST57 README](TEST57-README-archive.md).

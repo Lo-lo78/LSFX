@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-project(LSFX VERSION 0.99.3 LANGUAGES C CXX)
+project(LSFX VERSION 0.99.4 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(LSFX_EXPERIMENTAL_SF2_MULTIGROUP "Enable SF2 multi-output and channel compressors (validation build)" ON)
@@ -134,3 +134,9 @@ target_link_libraries(LSFXFluidEditorBankTest PRIVATE FluidSynth::libfluidsynth)
 if(WIN32)
     target_compile_definitions(LSFXFluidEditorBankTest PRIVATE NOMINMAX)
 endif()
+
+# UI preference regression tests (no audio engine changes).
+add_executable(LSFXParameterKeyboardTest Tests/ParameterKeyboardThemeTests.cpp)
+add_executable(LSFXShortcutSettingsTest Tests/ShortcutSettingsTests.cpp)
+target_compile_definitions(LSFXShortcutSettingsTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(LSFXShortcutSettingsTest PRIVATE juce::juce_gui_basics)

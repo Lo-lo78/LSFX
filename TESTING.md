@@ -1,3 +1,9 @@
+# 0.99.4 — Release verification (29 November 2026)
+
+- Verify main Alt+L and editor F3/F4/F5 independently toggle with Ctrl+Alt+K and retain choices after closing/reopening. Test direct keys, silent boundaries, value editing and modulation field navigation, zone and bank/program changes. F5 source selector retains its original navigation.
+- Verify Edit Shortcuts is reachable by Tab in the main view and after Value in Alt+L; Up/Down announces rows, Enter captures, Delete disables, Alt+S searches, OK saves, Cancel discards. Reassign F3 and Alt+L, ensure their old chords no longer work in their contexts, and verify default restore. Test same chord in non-overlapping contexts and conflicting assignment rejection. Verify focus returns to the button.
+- Windows CI now includes LSFXParameterKeyboardTest and LSFXShortcutSettingsTest. Native NVDA/REAPER behavior requires manual verification.
+
 # 0.99.3 — Release verification (29 November 2026)
 
 - User confirmed TEST57 works. The release changes version/date, About, guides and packaging labels only; all functional implementation and existing automated tests are retained.

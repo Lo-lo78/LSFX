@@ -8,6 +8,8 @@
 #include "ParameterSearchKey.h"
 #include "PresetBrowserMemory.h"
 #include "GridNavigation.h"
+#include "ParameterKeyboardTheme.h"
+#include "ShortcutEditorPanel.h"
 #include <array>
 #include <atomic>
 #include <algorithm>
@@ -66,7 +68,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3";
+constexpr auto lsfxVersion="0.99.4";
 constexpr auto lsfxReleaseDate="29 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -76,6 +78,9 @@ juce::File presetRoot() { return juce::File::getSpecialLocation(juce::File::user
 juce::String setting(const juce::String& key) { juce::PropertiesFile f(preset_browser_memory::options(settingsName)); return f.getValue(key); }
 void rememberSetting(const juce::String& key,const juce::String& value) { juce::PropertiesFile f(preset_browser_memory::options(settingsName)); f.setValue(key,value); f.saveIfNeeded(); }
 juce::File recalledDirectory(const juce::String& key,const juce::File& fallback) {auto path=setting(key);if(juce::File::isAbsolutePath(path)&&juce::File(path).isDirectory())return juce::File(path);return fallback;}
+// UI-only preferences; independent of project and plug-in state.
+bool keyboardTheme(const char* section) { return setting(juce::String("keyboardTheme.")+section)=="1"; }
+void setKeyboardTheme(const char* section,bool keyboard) { rememberSetting(juce::String("keyboardTheme.")+section,keyboard?"1":"0"); }
 void rememberDirectory(const juce::String& key,const juce::File& file){auto dir=file.getParentDirectory();if(dir.isDirectory())rememberSetting(key,dir.getFullPathName());}
 bool insideLibrary(const juce::File& f) { const auto root=presetRoot(); return f==root||f.isAChildOf(root); }
 juce::File savedDirectory() { const auto path=setting("saveDirectory"); if(juce::File::isAbsolutePath(path)) { juce::File f(path); if(insideLibrary(f)&&f.isDirectory()) return f; } return presetRoot(); }
@@ -1542,7 +1547,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3":"LSFX 0.99.3 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.4":"LSFX 0.99.4 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1598,7 +1603,7 @@ public:
         setup(presetsButton,"Preset browser",39); presetsButton.setDescription("Alt+B"); presetsButton.onClick=[this]{openPresetBrowser();};
         setup(saveButton,"Save preset",40); saveButton.setDescription("Ctrl+S"); saveButton.onClick=[this]{saveCurrent();};
         setup(saveAsButton,"Save preset as",41); saveAsButton.setDescription("Ctrl+Shift+S"); saveAsButton.onClick=[this]{showSaveAs();};
-        presetList.setName("Preset browser"); presetList.setTitle("Preset browser"); presetList.setWantsKeyboardFocus(true); presetList.setExplicitFocusOrder(1); presetList.addKeyListener(this); addAndMakeVisible(presetList); presetList.setModel(this); presetList.setRowHeight(30); presetList.setMultipleSelectionEnabled(false);
+        presetList.setName("Preset browser"); presetList.setTitle("Preset browser"); presetList.setWantsKeyboardFocus(true); presetList.setExplicitFocusOrder(1); presetList.addKeyListener(this); presetList.keyHandler=[this](const juce::KeyPress& k,juce::Component* origin){return handleKey(k,origin);}; addAndMakeVisible(presetList); presetList.setModel(this); presetList.setRowHeight(30); presetList.setMultipleSelectionEnabled(false);
         setup(parentButton,"Back",2); parentButton.onClick=[this]{parentFolder();};
         setup(panelOK,"OK",2); panelOK.onClick=[this]{if(panelAction) { auto action=panelAction; action(); }};
         setup(panelCancel,"Cancel",3); panelCancel.onClick=[this]{cancelPanel();};
@@ -1611,7 +1616,7 @@ public:
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",45); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, LSFX link presets and self-contained LSFX Instrument Projects.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, LSFX link presets and self-contained LSFX Instrument Projects.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.4: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -1627,6 +1632,11 @@ public:
         aboutContact.setDescription("LSFX contact email. Press Enter to open the default email application.");
         aboutContact.onClick=[this]{openAboutLink(true);};
         setup(aboutClose,"Close",4); aboutClose.setDescription("Closes About. Shortcut Alt C"); aboutClose.onClick=[this]{closePanel();};
+        setup(shortcutsButton,"Edit Shortcuts",46); shortcutsButton.onClick=[this]{openShortcuts();};
+        shortcutPanel.onSpeak=[this](const juce::String& text){announce(text);};
+        shortcutPanel.onSave=[this](const lsfx::shortcuts::Settings& next){if(!next.save())return false;shortcuts=next;updateShortcutHints();return true;};
+        shortcutPanel.onClose=[this]{closePanel();};
+        addChildComponent(shortcutPanel); updateShortcutHints();
         hidePanelControls();
         presetRoot().createDirectory();
         lastGainChannel=proc.editorMemory.gainChannel; lastRouteChannel=proc.editorMemory.routeChannel;
@@ -1698,6 +1708,7 @@ public:
     }
     void resized() override {
         auto r=getLocalBounds().reduced(16); title.setBounds(r.removeFromTop(30)); status.setBounds(r.removeFromTop(30));
+        if(panelMode==Panel::shortcuts) {shortcutPanel.setBounds(r);return;}
         if(panelMode==Panel::instrument) {if(instrumentPanel) instrumentPanel->setBounds(r);return;}
         if(panelMode==Panel::about) {
             auto a=r.withSizeKeepingCentre(juce::jmin(700,r.getWidth()),juce::jmin(430,r.getHeight()));
@@ -1723,7 +1734,7 @@ public:
             r.removeFromTop(8); gridTitle.setBounds(r.removeFromTop(28)); grid.setBounds(r.removeFromTop(34)); r.removeFromTop(6);
             auto v=r.removeFromTop(38); valueReadout.setBounds(v.removeFromRight(180)); value.setBounds(v.reduced(0,2));
             r.removeFromTop(6); gridPageBounds=r.removeFromTop(20); gridArea=r.removeFromTop(240);
-            r.removeFromTop(6); hint.setBounds(r.removeFromTop(30)); closeGrid.setBounds(r.removeFromTop(34)); return;
+            r.removeFromTop(6); hint.setBounds(r.removeFromTop(30)); closeGrid.setBounds(r.removeFromTop(34));shortcutsButton.setBounds(r.removeFromTop(34)); return;
         }
         open.setBounds(r.removeFromTop(30)); r.removeFromTop(4); parameters.setBounds(r.removeFromTop(30)); r.removeFromTop(8);
         auto line=[&](juce::Label& l,juce::Component& c){auto a=r.removeFromTop(38);l.setBounds(a.removeFromLeft(150));c.setBounds(a.reduced(0,3));};
@@ -1737,10 +1748,22 @@ public:
         for(int ch=0;ch<channels;++ch) routeLevels[ch].setBounds(routes.getX()+ch*cellWidth,routes.getY(),cellWidth,routes.getHeight());
         auto lv=r.removeFromTop(38); levelLabel.setBounds(lv.removeFromLeft(200)); levelReadout.setBounds(lv.removeFromRight(100)); level.setBounds(lv.reduced(0,3));
         line(bankLabel,bank);line(programLabel,program);
-        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); aboutButton.setBounds(buttons.removeFromLeft(80));
+        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); aboutButton.setBounds(buttons.removeFromLeft(80));shortcutsButton.setBounds(r.removeFromTop(34).removeFromLeft(180));
     }
 private:
     Processor& proc;
+    lsfx::shortcuts::Settings shortcuts=lsfx::shortcuts::Settings::load();
+    lsfx::shortcuts::EditorPanel shortcutPanel;
+    Keyed<juce::TextButton> shortcutsButton{"Edit Shortcuts"};
+    bool generalKeyboard=keyboardTheme("general");
+    void updateShortcutHints() {
+        open.setDescription(shortcuts.hint("open"));parameters.setDescription(shortcuts.hint("grid"));channel.setDescription(shortcuts.hint("channel"));bank.setDescription(shortcuts.hint("bank"));program.setDescription(shortcuts.hint("program"));level.setDescription(shortcuts.hint("master"));
+        presetsButton.setDescription(shortcuts.hint("browser"));saveButton.setDescription(shortcuts.hint("save"));saveAsButton.setDescription(shortcuts.hint("saveAs"));exportButton.setDescription(shortcuts.hint("export"));instrumentButton.setDescription(shortcuts.hint("instrument"));aboutButton.setDescription(shortcuts.hint("about"));aboutClose.setDescription(shortcuts.hint("close"));value.setDescription(shortcuts.hint("value"));closeGrid.setDescription(shortcuts.hint("close"));
+        channelGainLabel.setText("Channel gains / SF2 voice trims (dB)"+(shortcuts.hint("gains").isNotEmpty()?" - "+shortcuts.hint("gains"):juce::String{}),juce::dontSendNotification);
+        updateRoutingHint();updateGridHint();
+    }
+    void updateRoutingHint(){auto label=juce::String(!sf2MultiOutput?"Stereo output routing - SFZ active, SF2 Main 1/2 only":"Stereo output routing");auto key=shortcuts.hint("routing");if(key.isNotEmpty())label+=" - "+key;routingLabel.setText(label,juce::dontSendNotification);}
+    void openShortcuts(){if(panelMode!=Panel::none||chooser||catalogBusy||importInProgress)return;shortcuts=lsfx::shortcuts::Settings::load();hideMainForPanel();hidePanelControls();panelMode=Panel::shortcuts;resized();shortcutPanel.open(shortcuts);}
     juce::Label title,status,channelLabel,bankLabel,programLabel,levelLabel,gridTitle,hint,levelReadout,valueReadout;
     juce::Rectangle<int> gridArea,gridPageBounds;
     ljuno::IncrementalParameterSearch search;
@@ -1748,11 +1771,11 @@ private:
     Keyed<juce::ComboBox> channel,bank,program;
     Keyed<GridNavigator> grid;
     Keyed<juce::TextButton> presetsButton{"Preset browser"},saveButton{"Save preset"},saveAsButton{"Save preset as"};
-    juce::ListBox presetList{"Preset browser",nullptr};
+    Keyed<juce::ListBox> presetList{"Preset browser",nullptr};
     Keyed<juce::TextButton> parentButton{"Back"},panelOK{"OK"},panelCancel{"Cancel"};
     juce::TextEditor panelText;
     juce::Label panelLabel;
-    enum class Panel {none,browser,name,confirm,source,about,exportProgress,notes,instrument};
+    enum class Panel {none,browser,name,confirm,source,about,exportProgress,notes,instrument,shortcuts};
     Keyed<juce::TextButton> noteCell{"Note assignments"};
     int noteProgram=0,noteChannel=0,noteSelected=-1,noteColumn=0;
     bool noteLearn=false;
@@ -1809,19 +1832,19 @@ private:
         const int w=gridArea.getWidth()/gridColumnsPerPage, h=gridArea.getHeight()/gridRowsPerColumn;
         return {gridArea.getX()+col*w,gridArea.getY()+row*h,w,h};
     }
-    static bool isGridFocus(int id) {return id>=50&&id<=52;}
+    static bool isGridFocus(int id) {return id>=50&&id<=53;}
     int focusId(juce::Component* c) {
         for(;c&&c!=this;c=c->getParentComponent()) {
             if(c==&open)return 1; if(c==&parameters)return 2; if(c==&channel)return 3;
             if(c==&level)return 36; if(c==&bank)return 37; if(c==&program)return 38;
             if(c==&presetsButton)return 39; if(c==&saveButton)return 40; if(c==&saveAsButton)return 41; if(c==&aboutButton)return 42; if(c==&exportButton)return 43; if(c==&instrumentButton)return 44;if(c==&libraryInfoButton)return 45;
-            if(c==&grid)return 50; if(c==&value)return 51; if(c==&closeGrid)return 52;
+            if(c==&shortcutsButton)return gridOpen?53:46; if(c==&grid)return 50; if(c==&value)return 51; if(c==&closeGrid)return 52;
             for(int i=0;i<channels;++i) {if(c==&channelLevels[i])return 4+i; if(c==&routeLevels[i])return 20+i;}
         } return 0;
     }
     juce::Component& focusTarget(int id) {
         if(id>=4&&id<20)return channelLevels[id-4]; if(id>=20&&id<36)return routeLevels[id-20];
-        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:return bank;case 38:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 45:return libraryInfoButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
+        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:return bank;case 38:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 45:return libraryInfoButton;case 46:case 53:return shortcutsButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
     }
     void rememberFocus(int id) {
         if(!id)return;
@@ -1840,9 +1863,11 @@ private:
     }
     void restoreFocus(int id) {
         juce::ScopedValueSetter<bool> guard(focusTransition,true);
-        if(isGridFocus(id)&&!gridOpen) {rebuildGrid();showGrid(true);}
+        const bool entering=isGridFocus(id)&&!gridOpen;
+        if(entering) {rebuildGrid();showGrid(true);}
         else if(!isGridFocus(id)&&gridOpen) showGrid(false,&focusTarget(id));
         initialFocusPending=false; rememberFocus(id); focus(focusTarget(id));
+        if(entering&&generalKeyboard&&(id==50||id==51))speak(focusTarget(id),"Keyboard");
     }
     void returnTo(int id) {
         chooserReturn=id; returnFromChooser=true; chooserReturnedAt=juce::Time::getMillisecondCounter();
@@ -1913,8 +1938,9 @@ private:
             } else e->initialFocusPending=true;
         }});
     }
+    void updateGridHint(){auto text=juce::String(generalKeyboard?"Keyboard: 36 keys select; arrows edit.":"Arrows: grid or value. Type to search. Enter: edit / browse. Esc: close.");if(generalKeyboard){for(const auto* id:{"up","down"}){auto key=shortcuts.hint(id);if(key.isNotEmpty())text+=" "+key+(juce::String(id)=="up"?" previous block.":" next block.");}}hint.setText(text,juce::dontSendNotification);}
     void showGrid(bool show,juce::Component* destination=nullptr) {
-        gridOpen=show; search.reset();
+        gridOpen=show; search.reset();updateGridHint();shortcutsButton.setVisible(true);shortcutsButton.setExplicitFocusOrder(show?4:46);
         const auto main=std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton};
         const auto panel=std::array<juce::Component*,6>{&grid,&value,&closeGrid,&gridTitle,&hint,&valueReadout};
         // Reveal the destination before hiding the old focused controls.
@@ -1927,7 +1953,7 @@ private:
     }
     void openParameters() {
         if(!gridOpen) { const int id=focusId(juce::Component::getCurrentlyFocusedComponent());proc.editorMemory.gridReturn=id&&!isGridFocus(id)?id:2; refresh(false); rebuildGrid(); showGrid(true); }
-        initialFocusPending=false; returnFromChooser=false; focus(grid);
+        initialFocusPending=false; returnFromChooser=false; focus(grid);if(generalKeyboard)speak(grid,"Keyboard");
     }
     void closeParameters() { if(!gridOpen) return; restoreFocus(proc.editorMemory.gridReturn); }
     int selectedChannel() const { return juce::jlimit(0,15,channel.getSelectedId()-1); }
@@ -2133,8 +2159,8 @@ private:
         control.setSelectedItemIndex(target,juce::sendNotificationSync);
         speak(control,control.getText());
     }
-    bool handleKey(const juce::KeyPress& k,juce::Component* origin) {
-        if(panelMode==Panel::instrument||exportDepthMenuOpen) return false; // modal menu/editor owns its keyboard context
+    bool handleKey(const juce::KeyPress& input,juce::Component* origin) {
+        if(panelMode==Panel::shortcuts||panelMode==Panel::instrument||exportDepthMenuOpen) return false; // modal menu/editor owns its keyboard context
         origin=keyboardControl(origin);
         if(returnFromChooser&&!chooser&&!importInProgress) {
             if(focusId(origin)!=chooserReturn) {
@@ -2146,8 +2172,13 @@ private:
             returnFromChooser=false; initialFocusPending=false; rememberFocus(focusId(origin));
             publishReturnedFocus(focusTarget(chooserReturn));
         }
+        if(chooser||catalogBusy||exportDepthMenuOpen) return false;
+        if(panelMode==Panel::none&&!gridOpen&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive()))return false;
+        auto k=input;
+        const int scope=panelMode==Panel::none?1:panelMode==Panel::notes?4:panelMode==Panel::browser?8:panelMode==Panel::about?16:panelMode==Panel::exportProgress?32:0;
+        if(scope&&!shortcuts.translate(input,scope,k))return true;
         const auto code=k.getKeyCode(); const auto mods=k.getModifiers();
-        const auto ch=juce::CharacterFunctions::toLowerCase(code>='A'&&code<='Z'?static_cast<juce::juce_wchar>(code):k.getTextCharacter()!=0?k.getTextCharacter():static_cast<juce::juce_wchar>(code));
+        const auto ch=juce::CharacterFunctions::toLowerCase(((code>='A'&&code<='Z')||(code>='a'&&code<='z'))?static_cast<juce::juce_wchar>(code):k.getTextCharacter()!=0?k.getTextCharacter():static_cast<juce::juce_wchar>(code));
         const bool alt=mods.isAltDown(), ctrl=mods.isCtrlDown()||mods.isCommandDown();
         const bool vertical=code==juce::KeyPress::upKey||code==juce::KeyPress::downKey;
         const bool horizontal=code==juce::KeyPress::leftKey||code==juce::KeyPress::rightKey;
@@ -2175,9 +2206,8 @@ private:
         if(!gridOpen&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive())) return false;
         if(ctrl&&!alt&&(ch=='s'||code==19||k.getTextCharacter()==19)) {if(mods.isShiftDown()) showSaveAs(); else saveCurrent();return true;}
         if(gridOpen&&!alt&&!ctrl&&code==juce::KeyPress::tabKey) {
-            if(origin==&grid) focus(mods.isShiftDown()?static_cast<juce::Component&>(closeGrid):static_cast<juce::Component&>(value));
-            else if(origin==&value) focus(mods.isShiftDown()?static_cast<juce::Component&>(grid):static_cast<juce::Component&>(closeGrid));
-            else focus(mods.isShiftDown()?static_cast<juce::Component&>(value):static_cast<juce::Component&>(grid));
+            std::array<juce::Component*,4> stops{&grid,&value,&shortcutsButton,&closeGrid};
+            auto it=std::find(stops.begin(),stops.end(),origin);int i=it==stops.end()?0:int(it-stops.begin());focus(*stops[size_t((i+(mods.isShiftDown()?3:1))%4)]);
             return true;
         }
         // The channel gain strip is one logical Tab stop, even though each
@@ -2198,6 +2228,20 @@ private:
             }
         }
 
+        if(gridOpen&&ctrl&&alt&&!mods.isShiftDown()&&ch=='k') {
+            generalKeyboard=!generalKeyboard;setKeyboardTheme("general",generalKeyboard);updateGridHint();search.reset();focus(grid);speak(grid,generalKeyboard?"Keyboard":"Standard");return true;
+        }
+        if(gridOpen&&generalKeyboard&&(origin==&grid||origin==&value)&&!mods.isShiftDown()) {
+            using namespace lsfx::parameterKeyboard;
+            const int current=grid.getSelectedItemIndex(), count=int(rows.size());
+            if(alt&&!ctrl&&vertical) {const int target=blockTarget(current,direction>0?-1:1,count);if(target>=0){focus(grid);selectGridRow(target,true);}return true;}
+            if(!alt&&!ctrl) {
+                const int offset=keyOffset(code);
+                if(offset>=0){const int target=keyTarget(current,offset,count);if(target>=0&&target!=current){focus(grid);selectGridRow(target,true);}return true;}
+                if(horizontal){changeStep(*origin,direction);return true;}
+                if(vertical||page||boundary){editSelected(*origin,direction,page,boundary);return true;}
+            }
+        }
         if(alt&&!ctrl&&!mods.isShiftDown()) {
             search.reset();
             if(gridOpen&&(origin==&grid||origin==&value)) {
@@ -2264,6 +2308,7 @@ private:
                 if(vertical||page||boundary) {editSelected(value,direction,page,boundary);return true;}
             } else {
                 if(vertical||horizontal||page||boundary) {search.reset();navigateGrid(code);return true;}
+                if(generalKeyboard&&lsfx::parameterKeyboard::keyOffset(code)>=0)return true;
                 if(const auto character=ljunoParameterSearchCharacter(k);character!=0) {
                     const int current=juce::jmax(0,grid.getSelectedItemIndex());
                     const int found=search.next(static_cast<wchar_t>(character),current,static_cast<int>(rows.size()),mods.isShiftDown()?-1:1,juce::Time::getMillisecondCounter(),[this](int index){return std::wstring(rows[static_cast<size_t>(index)].name.toWideCharPointer());});
@@ -2305,7 +2350,7 @@ private:
             if(horizontal) {changeStep(level,direction);return true;}
             if(vertical||page||boundary) {changeMainLevel(direction,page,boundary);return true;}
         }
-        if(origin==&exportButton&&!alt&&!ctrl&&(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)){exportButton.triggerClick();return true;}
+        if((origin==&exportButton||origin==&shortcutsButton)&&!alt&&!ctrl&&(code==juce::KeyPress::returnKey||code==juce::KeyPress::spaceKey)){static_cast<juce::Button*>(origin)->triggerClick();return true;}
         if(dynamic_cast<juce::Button*>(origin)&&(horizontal||vertical||page||boundary)) return true;
         return false;
     }
@@ -2330,7 +2375,7 @@ private:
     bool handleAboutKey(const juce::KeyPress& key,juce::Component* origin) {
         const auto code=key.getKeyCode(); const auto mods=key.getModifiers();
         const auto ch=juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(code));
-        if(code==juce::KeyPress::escapeKey||(mods.isAltDown()&&!mods.isCtrlDown()&&ch=='c')) {closePanel();return true;}
+        if(code==juce::KeyPress::escapeKey||(mods.isAltDown()&&!mods.isCtrlDown()&&!mods.isShiftDown()&&ch=='c')) {closePanel();return true;}
         if(code==juce::KeyPress::tabKey) {
             std::array<juce::Component*,4> controls{&aboutInfo,&aboutProject,&aboutContact,&aboutClose};
             int i=0; for(int k=0;k<4;++k) if(controls[k]->hasKeyboardFocus(true)) {i=k;break;}
@@ -2447,6 +2492,7 @@ private:
         addAndMakeVisible(*instrumentPanel);resized();repaint();instrumentPanel->activate();
     }
     void hidePanelControls() {
+        shortcutPanel.setVisible(false);
         panelCancel.setDescription({});
         for(auto* c:std::array<juce::Component*,11>{&presetList,&parentButton,&panelOK,&panelCancel,&panelText,&panelLabel,&aboutInfo,&aboutProject,&aboutContact,&aboutClose,&noteCell}) c->setVisible(false);
     }
@@ -2457,7 +2503,7 @@ private:
         for(auto* c:std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton}) c->setVisible(false);
         for(auto& c:channelLevels) c.setVisible(false);
         for(auto& c:routeLevels) c.setVisible(false);
-        initialFocusPending=false; returnFromChooser=false;
+        shortcutsButton.setVisible(false);initialFocusPending=false; returnFromChooser=false;
     }
     void closePanel(juce::Component* destination=nullptr) {
         juce::ScopedValueSetter<bool> guard(focusTransition,true);
@@ -2646,7 +2692,7 @@ private:
             return true;
         }
         if(panelMode==Panel::browser) {
-            if(mods.isAltDown()) {if(ch=='b'||ch=='c')cancelPanel();return true;}
+            if(mods.isAltDown()) {if(!ctrl&&!mods.isShiftDown()&&(ch=='b'||ch=='c'))cancelPanel();return true;}
             if(code==juce::KeyPress::tabKey) {
                 if(presetList.hasKeyboardFocus(true)) focus(mods.isShiftDown()?static_cast<juce::Component&>(panelCancel):static_cast<juce::Component&>(parentButton));
                 else if(parentButton.hasKeyboardFocus(true)) focus(mods.isShiftDown()?static_cast<juce::Component&>(presetList):static_cast<juce::Component&>(panelCancel));
@@ -2654,9 +2700,9 @@ private:
             }
             if(code==juce::KeyPress::returnKey) {if(panelCancel.hasKeyboardFocus(true))cancelPanel();else if(parentButton.hasKeyboardFocus(true))parentFolder();else activatePreset(presetList.getSelectedRow());return true;}
             if(code==juce::KeyPress::backspaceKey){parentFolder();return true;}
-            if(code==juce::KeyPress::F2Key){renamePreset();return true;}
+            if(code==juce::KeyPress::F2Key&&!ctrl&&!mods.isShiftDown()){renamePreset();return true;}
             if(code==juce::KeyPress::deleteKey){deletePreset();return true;}
-            if((ctrl&&(ch=='n'||k.getTextCharacter()==14))){newFolder();return true;}
+            if((ctrl&&!mods.isShiftDown()&&(ch=='n'||k.getTextCharacter()==14))){newFolder();return true;}
             if((code==juce::KeyPress::F10Key&&mods.isShiftDown())||code==0x5d||code==0x1005d){browserMenu();return true;}
             const int count=getNumRows(), old=presetList.getSelectedRow(); int next=old;
             if(code==juce::KeyPress::upKey) next=old-1;else if(code==juce::KeyPress::downKey)next=old+1;else if(code==juce::KeyPress::pageUpKey)next=old-10;else if(code==juce::KeyPress::pageDownKey)next=old+10;else if(code==juce::KeyPress::homeKey)next=0;else if(code==juce::KeyPress::endKey)next=count-1;
@@ -2720,7 +2766,7 @@ private:
         }
     }
     void updateNoteCell(bool announceValue) {
-        const auto text=noteSelected<0?juce::String("No assigned notes. Alt+M enables MIDI learn."):
+        const auto text=noteSelected<0?(juce::String("No assigned notes.")+(shortcuts.hint("channel").isNotEmpty()?" "+shortcuts.hint("channel")+" enables MIDI learn.":juce::String{})):
             noteName(noteSelected)+", "+noteColumnName(noteColumn)+", "+noteValue(selectedNoteValue(noteSelected),noteColumn);
         noteCell.setButtonText(text);noteCell.setName(text);noteCell.setTitle(text);repaint();
         if(announceValue)speak(noteCell,text);
@@ -2732,7 +2778,7 @@ private:
         noteRows=proc.notesForProgram(noteProgram);noteSelected=noteRows.empty()?-1:noteRows.begin()->first;noteColumn=0;noteLearn=false;
         hideMainForPanel();hidePanelControls();panelMode=Panel::notes;
         const auto* preset=findPreset(cached.presets,noteProgram);
-        setPanelLabel(juce::String(preset&&preset->sfzIndex<0&&sf2MultiOutput?"SF2 note mixer. ":"Note mixer: audio not yet supported for this engine. ")+"Bank "+number(noteProgram>>7)+", Program "+number(noteProgram&127)+", Channel "+juce::String(noteChannel+1)+". MIDI learn off. Alt+M toggles learn. Alt+arrows edit.");
+        setPanelLabel(juce::String(preset&&preset->sfzIndex<0&&sf2MultiOutput?"SF2 note mixer. ":"Note mixer: audio not yet supported for this engine. ")+"Bank "+number(noteProgram>>7)+", Program "+number(noteProgram&127)+", Channel "+juce::String(noteChannel+1)+". MIDI learn off."+(shortcuts.hint("channel").isNotEmpty()?" "+shortcuts.hint("channel")+" toggles learn.":juce::String{}));
         noteCell.setVisible(true);panelLabel.setVisible(true);panelCancel.setButtonText("Close");panelCancel.setTitle("Close");panelCancel.setVisible(true);
         noteEventSeen=proc.lastLearnedNote();proc.setNoteLearnChannel(-1);startTimerHz(30);
         resized();updateNoteCell(false);focus(noteCell);announce(panelLabel.getText());
@@ -2761,7 +2807,7 @@ private:
         const auto key=k.getKeyCode();const auto m=k.getModifiers();const bool alt=m.isAltDown(),ctrl=m.isCtrlDown()||m.isCommandDown();
         const bool enter=key==juce::KeyPress::returnKey;
         if(key==juce::KeyPress::escapeKey||(alt&&enter)) {closePanel();return true;}
-        if(alt&&!ctrl&&juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(key))=='m') {
+        if(alt&&!ctrl&&!m.isShiftDown()&&juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(key))=='m') {
             noteLearn=!noteLearn;noteEventSeen=proc.lastLearnedNote();proc.setNoteLearnChannel(noteLearn?noteChannel:-1);
             announce(noteLearn?"MIDI learn on":"MIDI learn off");return true;
         }
@@ -3182,7 +3228,7 @@ private:
             bank.setSelectedId((code>>7)+1,juce::dontSendNotification); rebuildPrograms(code>>7,code&127); shownCode=code;
             updating=false;
         }
-        routingLabel.setText(!sf2MultiOutput?"Stereo output routing - SFZ active, SF2 Main 1/2 only - Alt+R":"Stereo output routing - Alt+R",juce::dontSendNotification);
+        updateRoutingHint();
         if(changed||force||code!=previousCode) for(auto& c:routeLevels) c.updateText();
         // Keep the focused native controls enabled during loading. Their edit handlers guard pending requests.
         if(!dragging) { const auto gain=proc.gainParameter().get(); if(std::abs(level.getValue()-gain)>0.000001) level.setValue(gain,juce::dontSendNotification); const auto text=juce::String(gain,1)+" dB"; if(levelReadout.getText()!=text) levelReadout.setText(text,juce::dontSendNotification); }
