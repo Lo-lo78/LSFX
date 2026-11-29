@@ -1,3 +1,10 @@
+# 0.99.3 — Release verification (29 November 2026)
+
+- User confirmed TEST57 works. The release changes version/date, About, guides and packaging labels only; all functional implementation and existing automated tests are retained.
+- Release packaging check: local C++17 InstrumentProjectTest, SoundFontExportTest and SfzSoundFontExportTest all passed, including 105 kits, 24-bit precision, mixed map transfer, missing sample recovery, and split export. A byte comparison against TEST57 confirmed that all implementation headers and tests are unchanged; Plugin.cpp differs only in version, date, title and About text.
+- Run the existing Windows Actions build; verify About reports 0.99.3 and 29 November 2026, archive name is LSFX.0.99.3.Windows.x64.VST3.zip, both guides open, and the four-item main Export menu and two-item F6 menu remain unchanged.
+- Historical test entries below are retained as development evidence, not outstanding current instructions in every case. Actual >4 GiB project playback, exact cross-format synthesis fidelity and all Windows/NVDA edge cases are not established by portable tests.
+
 # TEST57 — Universal main export and map transfer
 
 - Local portable InstrumentProjectTest passed: selected source and destination addresses differ, mixed native formats and preferred working program retained, repeated samples shared, unavailable program omitted without compacting addresses, single SFZ extraction, cancelled import and SFZ cleanup. SoundFontExportTest and SfzSoundFontExportTest regression passed, including large 105-kit conversion and PCM24/PCM16.

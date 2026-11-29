@@ -1,5 +1,9 @@
 # LSFX development history (historical TEST builds, not current instructions)
 
+## 0.99.3 — 29 November 2026
+
+Promotes TEST57, confirmed working by the user. Release metadata, About and both current user guides updated; no synthesis, routing, conversion or serialization changes. [Historical TEST57 README](TEST57-README-archive.md).
+
 ## TEST57 — Universal main export and map transfer
 
 Alt+E or Export in the main view opens four items: SoundFont, 24 bit; SoundFont, 16 bit; LSFX Instrument Project; Current program as SFZ. The first is selected initially. F6 retains its independent two-depth SF2 menu and individual SFZ export. Main project export takes a snapshot of the resolved MIDI address map and imports the actual source presets (SF2, SFZ or embedded instrument project), including remapped addresses, into a self-contained `.lsfx-instrument` with shared audio. The active program of the selected MIDI channel becomes the working draft where available. Current program as SFZ exports only that channel's mapped instrument into a new named folder containing one SFZ and Samples. Cross-format conversion and editable import may approximate unsupported opcodes, generators and modulators. A confirmation precedes export; Ctrl+C copies the report, including omissions and warnings. Entirely unavailable SFZ programs are omitted without shifting other addresses. Sources are read again from disk; changes to source files after loading may affect results. Channel mixer, processing and routing are not baked into instrument projects. Original mapped sources cannot be overwritten by main export; SFZ export requires a new destination folder. Escape requests cancellation; long sample reads or archive writes may finish before cancellation takes effect, but the project file is installed only after the final cancellation check.

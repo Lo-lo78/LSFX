@@ -66,8 +66,8 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.3 TEST57";
-constexpr auto lsfxReleaseDate="28 November 2026";
+constexpr auto lsfxVersion="0.99.3";
+constexpr auto lsfxReleaseDate="29 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
 constexpr auto lsfxLicense="GNU Affero General Public License v3 or later (AGPL-3.0-or-later)";
@@ -1542,7 +1542,7 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.3 TEST57":"LSFX 0.99.3 TEST57 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.3":"LSFX 0.99.3 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
         setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
@@ -1611,7 +1611,7 @@ public:
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",45); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nSF2.04 24-bit import, preview and export. Alt+E or Export opens a menu: 24 bit, 16 bit, LSFX Instrument Project, Current program as SFZ. F1 Import current LSFX map copies the playback map to the editor. In F6, Export SF2 library opens the 24/16 bit menu. Up/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, LSFX link presets and self-contained LSFX Instrument Projects.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
