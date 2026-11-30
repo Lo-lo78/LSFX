@@ -39,3 +39,7 @@ The runner now supplies FluidSynth 2.6.3. The upstream header in [v2.6.3](https:
 TEST31.2 uses vcpkg host-tool acquisition for Python 3 to apply the existing note-routing delta in the isolated build environment. No dependency source changes relative to TEST31.1.
 
 TEST31.3 generates an equivalent native CMake installer from the reviewed note-routing diff. Python is used only for overlay preparation and regression testing, never launched within the vcpkg port. No changes to the dependency source delta or its licensing.
+
+## GIG EWAV16 format reference (0.99.6 TEST1.2)
+
+The native EWAV16 decoder uses the frame format and predictor described by the open-source libgig `gig.cpp` (Christian Schoenebeck, GPL-2.0-or-later), https://github.com/svn2github/linuxsampler/blob/master/linuxsampler/trunk/libgig/libgig/src/gig.cpp . No libgig binary dependency is added. LSFX remains AGPL-3.0-or-later.

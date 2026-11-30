@@ -373,3 +373,7 @@ Run `python Tests/FluidNotePatchTest.py`. The generated CMake implementation exe
 ## 0.99.6 TEST1 GIG import
 
 Build LSFXGigImportSmoke and run it with a local GIG library. The test piano is not included in source or release artifacts. On the supplied GigaPiano, expected Bank 0 Program 0 = 93 referenced samples / 264 nonempty velocity zones and Bank 0 Program 1 = 54 / 176. Verify Alt+O, both programs, velocity changes, stereo, note off, map transfer into editor, project reload, SF2 export. Verify existing SF2/SFZ loading. This is a RAM-resident approximation, not a complete GIG playback engine.
+
+## 0.99.6 TEST1.2 EWAV16
+
+Reopen original GigaPiano, not a project or SF2 produced by TEST1/1.1. Compressed bytes are decoded before generating WAV assets; unsupported compressed 24-bit data is rejected. Verify clean attacks and tails across both programs, velocity layers and stereo channels. Native Windows plugin playback remains to be verified.

@@ -15,7 +15,42 @@ class GigReader {
     std::map<size_t,Node> waveOffsets;
     bool partialFrame=false;
     std::vector<uint32_t> offsets;
-    const Sample& sample(size_t id){auto it=cache.find(id);if(it!=cache.end())return it->second;require(id<offsets.size(),"Invalid GIG wave reference");auto w=waveOffsets.at(offsets[id]);auto f=readMetadata(find(w,"fmt "),16);auto d=find(w,"data");int ch=u16(f,2),bits=u16(f,14),rate=int(u32(f,4));require(u16(f,0)==1&&(ch==1||ch==2)&&(bits==16||bits==24)&&rate>=400&&rate<=384000,"GIG requires uncompressed mono/stereo PCM16 or PCM24");int align=ch*(bits/8);if(d.n%align)partialFrame=true;d.n-=d.n%align;if(!(u16(f,12)==align&&d.n>0&&d.n+45<=maxSampleBytes))throw std::runtime_error("Invalid GIG PCM size id "+std::to_string(id)+" bytes "+std::to_string(d.n)+" align "+std::to_string(align)+" header "+std::to_string(u16(f,12)));auto b=std::make_shared<Blob>();b->reserve(size_t(d.n+45));tag(*b,"RIFF");add32(*b,uint32_t(d.n+36+(d.n&1)));tag(*b,"WAVE");tag(*b,"fmt ");add32(*b,16);append(*b,slice(f,0,16));tag(*b,"data");add32(*b,uint32_t(d.n));for(U64 p=0;p<d.n;){auto n=size_t(std::min<U64>(1048576,d.n-p));append(*b,read(d.pos+p,n));p+=n;}if(d.n&1)b->push_back(0);int root=60;auto sm=readMetadata(find(w,"smpl",false));if(sm.size()>=16&&u32(sm,12)<=127)root=int(u32(sm,12));return cache.emplace(id,Sample{name(w,"Wave "+std::to_string(id)),"wav",b,fingerprint(*b),root,int(d.n/align)}).first->second;}
+    // GIG 16-bit EWAV uses independently coded channels and 2048-frame blocks.
+    // Format reference: libgig (Christian Schoenebeck), gig.cpp, GPL-2.0-or-later.
+    // https://github.com/svn2github/linuxsampler/blob/master/linuxsampler/trunk/libgig/libgig/src/gig.cpp
+    static void decodeEwav16(const Bytes& src,int channels,Blob& wav){
+        size_t pos=0;
+        while(pos<src.size()){
+            require(src.size()-pos>=size_t(channels),"Truncated GIG compression flags");
+            unsigned width[2]={},value[2]={},slope[2]={};size_t stride=0;
+            for(int c=0;c<channels;++c){unsigned mode=src[pos++];require(mode<=1,"Unsupported GIG 16-bit compression mode");width[c]=2-mode;stride+=width[c];}
+            for(int c=0;c<channels;++c)if(width[c]==1){require(src.size()-pos>=4,"Truncated GIG predictor");value[c]=u16(src,pos);slope[c]=u16(src,pos+2);pos+=4;}
+            const size_t remaining=src.size()-pos;
+            const size_t frames=std::min<size_t>(2048,remaining/stride);
+            require(frames>0&&(remaining>=2048*stride||remaining%stride==0),"Invalid GIG compressed final frame");
+            require(frames*size_t(channels)*2<=maxSampleBytes-wav.size(),"Decoded GIG sample too large");
+            for(size_t i=0;i<frames;++i)for(int c=0;c<channels;++c){
+                unsigned word;
+                if(width[c]==2){word=u16(src,pos);pos+=2;}
+                else {const int delta=src[pos]<128?int(src[pos]):int(src[pos])-256;++pos;slope[c]=(slope[c]-unsigned(delta))&65535u;value[c]=(value[c]-slope[c])&65535u;word=value[c];}
+                add16(wav,uint16_t(word));
+            }
+        }
+    }
+    const Sample& sample(size_t id){
+        auto it=cache.find(id);if(it!=cache.end())return it->second;
+        require(id<offsets.size(),"Invalid GIG wave reference");auto w=waveOffsets.at(offsets[id]);auto f=readMetadata(find(w,"fmt "),16);auto d=find(w,"data");auto ew=find(w,"ewav",false);
+        int ch=u16(f,2),bits=u16(f,14),rate=int(u32(f,4));
+        require(u16(f,0)==1&&(ch==1||ch==2)&&(bits==16||bits==24)&&rate>=400&&rate<=384000,"GIG requires mono/stereo PCM16 or PCM24");
+        int align=ch*(bits/8);require(u16(f,12)==align&&d.n>0&&d.n+45<=maxSampleBytes,"Invalid GIG PCM size");
+        auto b=std::make_shared<Blob>();tag(*b,"RIFF");add32(*b,0);tag(*b,"WAVE");tag(*b,"fmt ");add32(*b,16);append(*b,slice(f,0,16));tag(*b,"data");add32(*b,0);
+        if(ew.n){require(bits==16,"Compressed 24-bit GIG is not yet supported");auto meta=readMetadata(ew,4);require(u32(meta,0)==1||u32(meta,0)==2||u32(meta,0)==3,"Unsupported GIG compression version");auto compressed=read(d.pos,size_t(d.n));b->reserve(size_t(std::min<U64>(maxSampleBytes,d.n*2+44)));decodeEwav16(compressed,ch,*b);}
+        else {if(d.n%align)partialFrame=true;d.n-=d.n%align;b->reserve(size_t(d.n+45));for(U64 pos=0;pos<d.n;){auto n=size_t(std::min<U64>(1048576,d.n-pos));append(*b,read(d.pos+pos,n));pos+=n;}}
+        const size_t pcm=b->size()-44;require(pcm>0&&pcm%align==0&&pcm+45<=maxSampleBytes,"Invalid decoded GIG PCM size");if(pcm&1)b->push_back(0);
+        for(unsigned j=0;j<4;++j){(*b)[4+j]=uint8_t((b->size()-8)>>(8*j));(*b)[40+j]=uint8_t(pcm>>(8*j));}
+        int root=60;auto sm=readMetadata(find(w,"smpl",false));if(sm.size()>=16&&u32(sm,12)<=127)root=int(u32(sm,12));
+        return cache.emplace(id,Sample{name(w,"Wave "+std::to_string(id)),"wav",b,fingerprint(*b),root,int(pcm/align)}).first->second;
+    }
     Address address(Node n){auto h=readMetadata(find(n,"insh"),12);auto bank=u32(h,4),pr=u32(h,8);require(pr<=127,"Invalid GIG program");int b=(bank&0x80000000u)?128:int(bank&127);return {b,int(pr)};}
     void wsmp(SourceImport& out,Zone& z,Node n){auto b=readMetadata(n,20);auto header=u32(b,0);require(header>=20&&header<=b.size(),"Invalid GIG wsmp");z.root=bounded(out,u16(b,4),0,127);z.pitch=bounded(out,signed16(u16(b,6)),-4800,4800);if(u32(b,16)){require(b.size()-header>=16,"Truncated GIG loop");auto start=u32(b,header+8),len=u32(b,header+12);if(len>=2&&U64(start)+len<=U64(out.project.samples.at(z.sample).frames)){z.loopMode=1;z.loopStart=int(start);z.loopEnd=int(U64(start)+len-1);}else out.warnings.insert("Invalid GIG loop omitted");}}
     SourceImport program(Node n){SourceImport out;auto& p=out.project;p.name=name(n,"GIG instrument");p.format=Format::sf2;out.warnings.insert("Experimental GIG: envelopes, filters, gain curves and modulation use editor defaults; non-velocity dimensions use default positions");std::map<size_t,int> ids;
