@@ -377,3 +377,6 @@ Build LSFXGigImportSmoke and run it with a local GIG library. The test piano is 
 ## 0.99.6 TEST1.2 EWAV16
 
 Reopen original GigaPiano, not a project or SF2 produced by TEST1/1.1. Compressed bytes are decoded before generating WAV assets; unsupported compressed 24-bit data is rejected. Verify clean attacks and tails across both programs, velocity layers and stereo channels. Native Windows plugin playback remains to be verified.
+
+## TEST1.3 GIG amplitude envelope
+Reopen the original GIG. Verify both programs, short and long notes, note-off tails and CC64. The reference piano has 264 and 176 zones respectively. Imported release ranges are 300–4960 ms and 350–3440 ms respectively. The finite 60 s second decay with full first-stage sustain maps to the SF2 single decay stage; preattack, controller-driven EG and release-trigger dimensions remain unsupported.

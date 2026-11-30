@@ -53,15 +53,40 @@ class GigReader {
     }
     Address address(Node n){auto h=readMetadata(find(n,"insh"),12);auto bank=u32(h,4),pr=u32(h,8);require(pr<=127,"Invalid GIG program");int b=(bank&0x80000000u)?128:int(bank&127);return {b,int(pr)};}
     void wsmp(SourceImport& out,Zone& z,Node n){auto b=readMetadata(n,20);auto header=u32(b,0);require(header>=20&&header<=b.size(),"Invalid GIG wsmp");z.root=bounded(out,u16(b,4),0,127);z.pitch=bounded(out,signed16(u16(b,6)),-4800,4800);if(u32(b,16)){require(b.size()-header>=16,"Truncated GIG loop");auto start=u32(b,header+8),len=u32(b,header+12);if(len>=2&&U64(start)+len<=U64(out.project.samples.at(z.sample).frames)){z.loopMode=1;z.loopStart=int(start);z.loopEnd=int(U64(start)+len-1);}else out.warnings.insert("Invalid GIG loop omitted");}}
-    SourceImport program(Node n){SourceImport out;auto& p=out.project;p.name=name(n,"GIG instrument");p.format=Format::sf2;out.warnings.insert("Experimental GIG: envelopes, filters, gain curves and modulation use editor defaults; non-velocity dimensions use default positions");std::map<size_t,int> ids;
+    // GIG EG1 articulation: signed exponential seconds, sustain in permille.
+    // Layout reference: libgig gig.cpp DimensionRegion (3ewa).
+    static int egMillis(const Bytes& b,size_t offset){
+        const auto raw=u32(b,offset);
+        const double exponent=raw<=0x7fffffffu?double(raw):double(raw)-4294967296.0;
+        return sfzexport::clampRound(1000.0*std::pow(1.000000008813822,exponent),0,100000);
+    }
+    void amplitudeEnvelope(SourceImport& out,Zone& z,Node articulation){
+        auto n=find(articulation,"3ewa",false);
+        if(!n.n){out.warnings.insert("Missing GIG EG1; fallback envelope used");return;}
+        auto b=readMetadata(n,44);
+        z.ampAttack=egMillis(b,28);
+        z.ampDecay=egMillis(b,32);
+        z.ampSustain=sfzexport::clampRound(u16(b,38)/10.0,0,100);
+        z.ampRelease=egMillis(b,40);
+        if(b.size()>=88){
+            // SF2 has only one decay stage. When the first stage stays at full
+            // amplitude and decay2 is finite, map that decay to zero sustain.
+            if(u32(b,80)!=0x7fffffffu){
+                if(z.ampSustain==100 && z.ampDecay==0){z.ampDecay=egMillis(b,80);z.ampSustain=0;}
+                else if(z.ampSustain!=0)out.warnings.insert("GIG EG1 second decay approximated by SF2 single decay");
+            }
+            if(u16(b,86))out.warnings.insert("GIG EG1 preattack not supported by SF2");
+        }
+    }
+    SourceImport program(Node n){SourceImport out;auto& p=out.project;p.name=name(n,"GIG instrument");p.format=Format::sf2;out.warnings.insert("Experimental GIG: filters, gain curves and modulation use editor defaults; non-velocity dimensions use default positions");std::map<size_t,int> ids;
         for(auto r:children(find(n,"lrgn"))){if(r.id!="rgn "&&r.id!="rgn2")continue;auto h=readMetadata(find(r,"rgnh"),12);auto link=readMetadata(find(r,"3lnk",false));auto regions=find(r,"3prg",false);std::vector<Node> arts;if(regions.n)for(auto x:children(regions))if(x.id=="3ewl")arts.push_back(x);
-            auto add=[&](size_t id,int lo,int hi,Node settings){auto it=ids.find(id);if(it==ids.end()){int ix=int(p.samples.size());p.samples.push_back(sample(id));it=ids.emplace(id,ix).first;}Zone z;z.sample=it->second;z.low=u16(h,0);z.high=u16(h,2);z.lowVel=std::max(1,lo);z.highVel=hi;z.root=p.samples[z.sample].root;z.ampRelease=150;require(z.low<=z.high&&z.high<=127&&z.lowVel<=z.highVel,"Invalid GIG zone range");if(settings.n)wsmp(out,z,settings);fitImportedZone(out,z);p.zones.push_back(z);};
-            if(link.empty()){auto l=readMetadata(find(r,"wlnk"),12);add(u32(l,8),u16(h,4),u16(h,6),find(r,"wsmp",false));continue;}
+            auto add=[&](size_t id,int lo,int hi,Node settings,Node articulation){auto it=ids.find(id);if(it==ids.end()){int ix=int(p.samples.size());p.samples.push_back(sample(id));it=ids.emplace(id,ix).first;}Zone z;z.sample=it->second;z.low=u16(h,0);z.high=u16(h,2);z.lowVel=std::max(1,lo);z.highVel=hi;z.root=p.samples[z.sample].root;z.ampRelease=150;require(z.low<=z.high&&z.high<=127&&z.lowVel<=z.highVel,"Invalid GIG zone range");if(settings.n)wsmp(out,z,settings);if(articulation.n)amplitudeEnvelope(out,z,articulation);fitImportedZone(out,z);p.zones.push_back(z);};
+            if(link.empty()){auto l=readMetadata(find(r,"wlnk"),12);add(u32(l,8),u16(h,4),u16(h,6),find(r,"wsmp",false),r);continue;}
             require(link.size()==172,"TEST1 supports only the 32-entry GIG dimension table (GIG 1/2)");const size_t slots=5;const size_t base=4+slots*8;const auto count=u32(link,0);require(count>0&&count<=((link.size()-base)/4)&&arts.size()>=count,"Invalid GIG dimensions");unsigned shift=0,velShift=0,velBits=0,velZones=1;int stereoShift=-1;
             for(size_t i=0;i<slots;++i){auto at=4+8*i;unsigned type=link[at],bits=link[at+1];if(!type)continue;require(bits>0&&bits<=8&&shift+bits<=8,"Invalid GIG dimension bits");if(type==0x82){velShift=shift;velBits=bits;velZones=1u<<bits;}else if(type==0x80){require(bits==1,"Unsupported GIG stereo dimension");stereoShift=int(shift);}else out.warnings.insert("GIG controller, release or other performance dimension fixed to its first zone");shift+=bits;}
             require((1u<<shift)==count,"Invalid GIG dimension count");std::vector<int> limits;bool custom=false;
             if(velBits){for(unsigned v=0;v<velZones;++v){auto a=readMetadata(find(arts[v<<velShift],"3ewa",false));int hi=a.size()>124?a[124]:0;limits.push_back(hi);}custom=!limits.empty()&&limits.front()!=0;if(custom){int prev=-1;for(int hi:limits){if(hi<prev||hi>127){custom=false;break;}prev=hi;}if(limits.back()!=127)custom=false;if(!custom)out.warnings.insert("Invalid custom GIG velocity boundaries: uniform splits used");}}
-            for(unsigned v=0;v<velZones;++v){unsigned ix=velBits?v<<velShift:0;require(ix<count,"Invalid GIG velocity index");auto id=u32(link,base+4*ix);if(id==0xffffffffu){out.warnings.insert("Unassigned GIG dimension zone omitted");continue;}if(stereoShift>=0){auto right=ix|(1u<<stereoShift);require(right<count&&u32(link,base+4*right)==id,"Separate GIG stereo wave references not supported in TEST1");}int lo=custom?(v?limits[v-1]+1:0):int(v*128/velZones),hi=custom?limits[v]:int((v+1)*128/velZones)-1;if(hi>=std::max(1,lo))add(id,lo,hi,find(arts[ix],"wsmp",false));}
+            for(unsigned v=0;v<velZones;++v){unsigned ix=velBits?v<<velShift:0;require(ix<count,"Invalid GIG velocity index");auto id=u32(link,base+4*ix);if(id==0xffffffffu){out.warnings.insert("Unassigned GIG dimension zone omitted");continue;}if(stereoShift>=0){auto right=ix|(1u<<stereoShift);require(right<count&&u32(link,base+4*right)==id,"Separate GIG stereo wave references not supported in TEST1");}int lo=custom?(v?limits[v-1]+1:0):int(v*128/velZones),hi=custom?limits[v]:int((v+1)*128/velZones)-1;if(hi>=std::max(1,lo))add(id,lo,hi,find(arts[ix],"wsmp",false),arts[ix]);}
         }if(partialFrame)out.warnings.insert("Incomplete trailing PCM frame discarded");p.validate(true);return out;}
 public:
     explicit GigReader(const Path& path):in(path,std::ios::binary){require(bool(in),"Cannot open GIG");in.seekg(0,std::ios::end);auto end=in.tellg();require(end>=12,"Invalid GIG header");size=U64(end);auto h=read(0,12);require(sf2export::Source::str(h,0)=="RIFF"&&sf2export::Source::str(h,8)=="DLS ","Not a GIG RIFF/DLS file");U64 limit=8+U64(u32(h,4));require(limit>=12&&limit<=size,"Truncated GIG RIFF");Node root{"DLS ",12,limit-12};instruments=find(root,"lins");auto pool=find(root,"wvpl");auto pt=readMetadata(find(root,"ptbl"),8);auto start=u32(pt,0),count=u32(pt,4);require(start>=8&&start<=pt.size()&&count<=(pt.size()-start)/4,"Invalid GIG wave table");for(size_t i=0;i<count;++i)offsets.push_back(u32(pt,start+4*i));for(auto w:children(pool))if(w.id=="wave")waveOffsets.emplace(size_t(w.pos-12-pool.pos),w);}
