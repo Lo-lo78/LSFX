@@ -80,7 +80,13 @@ inline const std::array definitions {
     Definition {"newFolder", "Browser: new folder", {'N', ctrl}, 8},
     Definition {"browserMenu", "Browser: context menu", {K::F10Key, shift}, 8},
     Definition {"reset", "Reset parameter / browser parent", {K::backspaceKey, 0}, 15},
-    Definition {"exportReport", "Export: copy report", {'C', ctrl}, 32}
+    Definition {"exportReport", "Export: copy report", {'C', ctrl}, 32},
+    Definition {"deleteMapLocation", "Main: clear bank or program", {K::deleteKey, 0}, 1},
+    Definition {"deleteNote", "Notes: delete note assignment", {K::deleteKey, 0}, 4},
+    Definition {"deletePreset", "Browser: delete preset", {K::deleteKey, 0}, 8},
+    Definition {"deleteInstrumentItem", "Instrument: delete sample, zone, modulator, bank or program", {K::deleteKey, 0}, 2},
+    Definition {"insertInstrumentItem", "Instrument: add zone or modulator", {K::insertKey, 0}, 2},
+    Definition {"auditionOrLoad", "Instrument: audition sample / load stored program", {K::spaceKey, 0}, 2}
 };
 inline Chord fromKey (const K& key)
 {

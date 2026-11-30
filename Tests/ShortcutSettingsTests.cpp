@@ -6,7 +6,7 @@ int main(){
     Settings s; int failures=0;
     auto check=[&](bool ok){if(!ok)++failures;};
     auto grid=indexOf("grid"), theme=indexOf("theme"), page3=indexOf("page3"), rename=indexOf("renamePreset");
-    check(definitions.size()==60);
+    check(definitions.size()==66);
     for(size_t i=0;i<definitions.size();++i)for(size_t j=i+1;j<definitions.size();++j)
         check(!(definitions[i].scope&definitions[j].scope)||definitions[i].original!=definitions[j].original);
     K output;
@@ -24,6 +24,18 @@ int main(){
     check(s.change(theme,disabledChord).isEmpty());
     check(s.hint("theme").isEmpty());
     check(!s.translate(toKey({'K',ctrl|alt}),1,output)&&!s.translate(toKey({'K',ctrl|alt}),2,output));
+    for (const auto* id : {"deleteMapLocation", "deleteNote", "deletePreset", "deleteInstrumentItem", "insertInstrumentItem", "auditionOrLoad"}) {
+        const auto row=indexOf(id); check(row>=0); if(row<0)continue;
+        const auto scope=definitions[size_t(row)].scope;
+        const auto original=definitions[size_t(row)].original;
+        Settings local;
+        check(local.translate(toKey(original),scope,output)&&fromKey(output)==original);
+        check(local.change(row,{'J',alt}).isEmpty());
+        check(!local.translate(toKey(original),scope,output));
+        check(local.translate(toKey({'J',alt}),scope,output)&&fromKey(output)==original);
+        check(local.change(row,disabledChord).isEmpty());
+        check(!local.translate(toKey(original),scope,output));
+    }
     auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("lsfx-shortcuts-test",".xml");
     check(s.save(file));auto loaded=Settings::load(file);for(size_t i=0;i<definitions.size();++i)check(s.get(int(i))==loaded.get(int(i)));file.deleteFile();
     loaded.reset();check(loaded.get("theme")==Chord{'K',ctrl|alt});

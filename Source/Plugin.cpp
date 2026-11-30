@@ -1615,7 +1615,7 @@ public:
         setup(exportButton,"Export",42); exportButton.setDescription("Export the map as SoundFont or instrument project, or the current program as SFZ. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
-        setup(aboutButton,"About",45); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
+        setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
         const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, LSFX link presets and self-contained LSFX Instrument Projects.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.4: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
@@ -1632,7 +1632,7 @@ public:
         aboutContact.setDescription("LSFX contact email. Press Enter to open the default email application.");
         aboutContact.onClick=[this]{openAboutLink(true);};
         setup(aboutClose,"Close",4); aboutClose.setDescription("Closes About. Shortcut Alt C"); aboutClose.onClick=[this]{closePanel();};
-        setup(shortcutsButton,"Edit Shortcuts",46); shortcutsButton.onClick=[this]{openShortcuts();};
+        setup(shortcutsButton,"Edit Shortcuts",45); shortcutsButton.onClick=[this]{openShortcuts();};
         shortcutPanel.onSpeak=[this](const juce::String& text){announce(text);};
         shortcutPanel.onSave=[this](const lsfx::shortcuts::Settings& next){if(!next.save())return false;shortcuts=next;updateShortcutHints();return true;};
         shortcutPanel.onClose=[this]{closePanel();};
@@ -1748,7 +1748,7 @@ public:
         for(int ch=0;ch<channels;++ch) routeLevels[ch].setBounds(routes.getX()+ch*cellWidth,routes.getY(),cellWidth,routes.getHeight());
         auto lv=r.removeFromTop(38); levelLabel.setBounds(lv.removeFromLeft(200)); levelReadout.setBounds(lv.removeFromRight(100)); level.setBounds(lv.reduced(0,3));
         line(bankLabel,bank);line(programLabel,program);
-        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); aboutButton.setBounds(buttons.removeFromLeft(80));shortcutsButton.setBounds(r.removeFromTop(34).removeFromLeft(180));
+        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); auto lastButtons=r.removeFromTop(34);shortcutsButton.setBounds(lastButtons.removeFromLeft(180));aboutButton.setBounds(lastButtons.removeFromLeft(80));
     }
 private:
     Processor& proc;
@@ -1940,7 +1940,7 @@ private:
     }
     void updateGridHint(){auto text=juce::String(generalKeyboard?"Keyboard: 36 keys select; arrows edit.":"Arrows: grid or value. Type to search. Enter: edit / browse. Esc: close.");if(generalKeyboard){for(const auto* id:{"up","down"}){auto key=shortcuts.hint(id);if(key.isNotEmpty())text+=" "+key+(juce::String(id)=="up"?" previous block.":" next block.");}}hint.setText(text,juce::dontSendNotification);}
     void showGrid(bool show,juce::Component* destination=nullptr) {
-        gridOpen=show; search.reset();updateGridHint();shortcutsButton.setVisible(true);shortcutsButton.setExplicitFocusOrder(show?4:46);
+        gridOpen=show; search.reset();updateGridHint();shortcutsButton.setVisible(true);shortcutsButton.setExplicitFocusOrder(show?4:45);
         const auto main=std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton};
         const auto panel=std::array<juce::Component*,6>{&grid,&value,&closeGrid,&gridTitle,&hint,&valueReadout};
         // Reveal the destination before hiding the old focused controls.

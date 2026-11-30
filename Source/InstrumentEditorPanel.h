@@ -258,9 +258,16 @@ private:
         if(!busy&&!confirmAction&&!sourcePicking&&!picking){
             // Native text editing is never routed through zone copy/undo shortcuts.
             const auto chord=lsfx::shortcuts::fromKey(input);
-            if(origin==&name&&chord.mods==0&&chord.code==juce::KeyPress::backspaceKey)return false;
+            if(origin==&name&&chord.mods==0&&(chord.code==juce::KeyPress::backspaceKey||chord.code==juce::KeyPress::deleteKey||chord.code==juce::KeyPress::insertKey||chord.code==juce::KeyPress::spaceKey))return false;
             if(origin==&name&&(chord.mods==lsfx::shortcuts::ctrl||chord.mods==(lsfx::shortcuts::ctrl|lsfx::shortcuts::shift))&&juce::String("ACVXYZ").containsChar(juce::juce_wchar(chord.code)))return false;
-            if(!shortcuts.translate(input,2,k))return true;
+            // Space is an action shortcut only on the sample and project program
+            // controls. Elsewhere it remains native activation / cell readout.
+            const bool auditionContext=origin==&sampleCell||origin==&projectProgram;
+            const bool nativeSpace=!auditionContext&&chord==lsfx::shortcuts::Chord{juce::KeyPress::spaceKey,0};
+            if(!nativeSpace){
+                if(!auditionContext&&shortcuts.assigned(chord,2)==lsfx::shortcuts::indexOf("auditionOrLoad"))return true;
+                if(!shortcuts.translate(input,2,k))return true;
+            }
         }
         const int key=k.getKeyCode();auto mods=k.getModifiers();const bool alt=mods.isAltDown(),ctrl=mods.isCtrlDown()||mods.isCommandDown(),shift=mods.isShiftDown();const int ch=juce::CharacterFunctions::toLowerCase(juce::juce_wchar(key));
         if(busy){if(cancellableExport&&key==juce::KeyPress::escapeKey){cancelExport.store(true);notify("Cancelling operation");}return true;}
