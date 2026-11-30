@@ -357,7 +357,7 @@ private:
                 rememberDirectory("editorSourceLibraryDirectory",f);
                 e->runJob([f]{JobResult job;
                     if(f.hasFileExtension("sfz")){job.choices.push_back({0,0,f.getFileNameWithoutExtension(),f.getFullPathName(),0,0});}
-                    else if(f.hasFileExtension("gig;td0;img")){for(const auto& item:lsfx::instrument::legacyCatalog(lsfx::instrument::pathOf(f)))job.choices.push_back({item.first.first,item.first.second,lsfx::instrument::js(item.second),f.getFullPathName(),item.first.first,item.first.second});}
+                    else if(f.hasFileExtension("gig;td0;img;akai")){for(const auto& item:lsfx::instrument::legacyCatalog(lsfx::instrument::pathOf(f)))job.choices.push_back({item.first.first,item.first.second,lsfx::instrument::js(item.second),f.getFullPathName(),item.first.first,item.first.second});}
                     else {lsfx::sf2export::Source src(lsfx::instrument::pathOf(f));for(const auto& item:src.presets){
                         const auto bank=item.first.first,program=item.first.second;if(bank<0||bank>128||program<0||program>127)continue;
                         auto name=lsfx::instrument::sf2Name(src.ph,item.second*38);if(name.empty())name="Unnamed program";

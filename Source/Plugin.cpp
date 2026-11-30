@@ -177,7 +177,7 @@ std::vector<Preset> catalogSF2(fluid_synth_t* synth,int font,const juce::String&
 juce::String sourceName(const juce::String& path) {
     const juce::File f(path);
     if(f.hasFileExtension("lsfx-instrument"))return "Project "+f.getFileNameWithoutExtension();
-    return (f.hasFileExtension("td0;img")?juce::String("Akai "):f.hasFileExtension("gig")?juce::String("GIG "):f.hasFileExtension("sfz")?juce::String("SFZ "):juce::String("SF2 "))+f.getFileNameWithoutExtension();
+    return (f.hasFileExtension("td0;img;akai")?juce::String("Akai "):f.hasFileExtension("gig")?juce::String("GIG "):f.hasFileExtension("sfz")?juce::String("SFZ "):juce::String("SF2 "))+f.getFileNameWithoutExtension();
 }
 struct CatalogResult { std::vector<Preset> presets; juce::String error; };
 CatalogResult inspectSF2(const juce::File& file) {
@@ -597,11 +597,11 @@ public:
     }
     void loadFile(const juce::File& f) {
         setCurrentPresetFile(juce::File{});
-        if(f.hasFileExtension("sfz;gig;td0;img;lsfx-instrument")) setUiChannel(0);
-        if(f.hasFileExtension("sf2;sf3;gig;td0;img") && midiFX->getIndex()==1 && effects->getIndex()==0)
+        if(f.hasFileExtension("sfz;gig;td0;img;akai;lsfx-instrument")) setUiChannel(0);
+        if(f.hasFileExtension("sf2;sf3;gig;td0;img;akai") && midiFX->getIndex()==1 && effects->getIndex()==0)
             effects->setValueNotifyingHost(effects->convertTo0to1(3.0f));
         auto p=initialPrograms(f.hasFileExtension("sfz"));
-        load(f.getFullPathName(),p,emptyControls(),{},0,f.hasFileExtension("lsfx-instrument;gig;td0;img"),InstrumentGains{},-1,-1,lsfx::NoteAssignments{},f.hasFileExtension("lsfx-instrument;gig;td0;img"));
+        load(f.getFullPathName(),p,emptyControls(),{},0,f.hasFileExtension("lsfx-instrument;gig;td0;img;akai"),InstrumentGains{},-1,-1,lsfx::NoteAssignments{},f.hasFileExtension("lsfx-instrument;gig;td0;img;akai"));
     }
     juce::AudioParameterFloat& gainParameter() { return *gain; }
     juce::AudioParameterFloat& channelGainParameter(int ch) { return *channelGain[static_cast<size_t>(ch)]; }
@@ -888,7 +888,7 @@ public:
                 e.clear=entry->getBoolAttribute("clear",false);
                 if(e.program>=-1&&lsfx::validAddress(e.bank,e.program<0?0:e.program)) {
                     if(e.clear&&e.path.isEmpty()) edits.push_back(std::move(e));
-                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3;gig;td0;img;lsfx-instrument")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
+                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3;gig;td0;img;akai;lsfx-instrument")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
                 }
             }
             const auto basePath=x->getStringAttribute("file");
@@ -1341,10 +1341,10 @@ private:
                         auto source=[&](const juce::String& path)->const std::vector<Preset>* {
                             if(auto it=sources.find(path);it!=sources.end()) return &it->second;
                             if(!juce::File(path).existsAsFile()) {error="SoundFont not found: "+path;return nullptr;}
-                            if(juce::File(path).hasFileExtension("gig;td0;img")){
+                            if(juce::File(path).hasFileExtension("gig;td0;img;akai")){
                                 try{using namespace lsfx::instrument;auto imported=importLegacyLibrary(pathOf(juce::File(path)));juce::AudioFormatManager formats;formats.registerBasicFormats();
                                     auto bank=std::make_unique<FluidProjectBank>(imported.programs,[&](const Sample& sample){return decode(formats,sample);});fresh->projectBanks.push_back(std::move(bank));const int font=fresh->projectBanks.back()->install(fresh->synth);if(fresh->font<0)fresh->font=font;
-                                    std::vector<Preset> list;for(const auto& item:imported.programs){auto a=item.first;list.push_back({a.first,a.second,js(item.second.name),path,a.first,a.second,font,-1});}gigNotice=juce::File(path).hasFileExtension("td0;img")?"; experimental Akai: envelopes and one-shot approximated":"; experimental GIG: velocity layers only, other dimensions and original synthesis settings approximated";return &sources.emplace(path,std::move(list)).first->second;
+                                    std::vector<Preset> list;for(const auto& item:imported.programs){auto a=item.first;list.push_back({a.first,a.second,js(item.second.name),path,a.first,a.second,font,-1});}gigNotice=juce::File(path).hasFileExtension("td0;img;akai")?"; experimental Akai: envelopes and one-shot approximated":"; experimental GIG: velocity layers only, other dimensions and original synthesis settings approximated";return &sources.emplace(path,std::move(list)).first->second;
                                 }catch(const std::exception& ex){error="Cannot open legacy instrument: "+juce::String::fromUTF8(ex.what());return nullptr;}
                             }
                             if(juce::File(path).hasFileExtension("lsfx-instrument")){
@@ -2977,7 +2977,7 @@ private:
         if(!snapshot.ready||snapshot.presets.empty()) {exportMessage("The map is empty. Nothing to export.",from);return;}
         std::vector<lsfx::sf2export::Entry> entries;
         for(const auto& p:snapshot.presets) {
-            if(!juce::File(p.path).hasFileExtension("sf2;sfz;gig;td0;img;lsfx-instrument")) {exportMessage("Export supports SF2, sampled SFZ, experimental GIG, Akai floppy and instrument projects only. Nothing was exported.",from);return;}
+            if(!juce::File(p.path).hasFileExtension("sf2;sfz;gig;td0;img;akai;lsfx-instrument")) {exportMessage("Export supports SF2, sampled SFZ, experimental GIG, Akai floppy and instrument projects only. Nothing was exported.",from);return;}
             if(p.bank>128) {exportMessage("A mapped bank is outside the standard SF2 range 0 to 128. Nothing was exported.",from);return;}
             entries.push_back({exportPath(juce::File(p.path)),p.sourceBank,p.sourceProgram,p.bank,p.program});
         }
@@ -3020,7 +3020,7 @@ private:
                 for(auto& entry:entries) {
                     lsfx::sf2export::checkCancel(&job->cancel);
                     if(lsfx::sfzexport::lower(entry.path.extension().u8string())==".lsfx-instrument"||(lsfx::sfzexport::lower(entry.path.extension().u8string())==".gig"||lsfx::instrument::isAkaiPath(entry.path))){
-                        using namespace lsfx::instrument;const auto original=entry.path;auto lib=embedded.find(original);if(lib==embedded.end()){if(fileOf(original).hasFileExtension("gig;td0;img")){auto imported=importLegacyLibrary(original);for(const auto& w:imported.warnings)job->report+="Legacy import: "+js(w)+"\n";lib=embedded.emplace(original,std::move(imported.programs)).first;}else lib=embedded.emplace(original,playableProject(openLibraryProject(fileOf(original)))).first;}
+                        using namespace lsfx::instrument;const auto original=entry.path;auto lib=embedded.find(original);if(lib==embedded.end()){if(fileOf(original).hasFileExtension("gig;td0;img;akai")){auto imported=importLegacyLibrary(original);for(const auto& w:imported.warnings)job->report+="Legacy import: "+js(w)+"\n";lib=embedded.emplace(original,std::move(imported.programs)).first;}else lib=embedded.emplace(original,playableProject(openLibraryProject(fileOf(original)))).first;}
                         const Address addr{entry.sourceBank,entry.sourceProgram};auto it=lib->second.find(addr);require(it!=lib->second.end(),"Project program no longer exists");auto key=std::make_tuple(original,addr.first,addr.second);auto found=projectConverted.find(key);
                         if(found==projectConverted.end()){auto intermediate=std::make_unique<juce::TemporaryFile>(juce::String(".sf2"));Library one;one.emplace(addr,it->second);lsfx::sfzexport::Report report;{std::fstream out(pathOf(intermediate->getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot create project export intermediate");writeSF2Library(it->second,one,out,[&](const Sample& sample){return lsfx::instrument::decode(formats,sample);},&report,highResolution,&job->cancel);}job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": converted regions "+juce::String(juce::int64(report.regions))+", omitted "+juce::String(juce::int64(report.skipped))+"\n";for(const auto& w:report.warnings)job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": "+js(w)+"\n";found=projectConverted.emplace(key,std::move(intermediate)).first;}
                         entry.path=pathOf(found->second->getFile());entry.fromSfz=it->second.format==Format::sfz;entry.embeddedProject=true;playable.push_back(entry);continue;
@@ -3100,7 +3100,7 @@ private:
                 e->chooser.reset();
                 if(!files.isEmpty()) {
                     juce::File lastSF2;juce::Array<juce::File> sfzs;
-                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3;gig;td0;img;lsfx;lsfx-instrument"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
+                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3;gig;td0;img;akai;lsfx;lsfx-instrument"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
                     e->pendingBrowserPreset=juce::File{};
                     if(lastSF2!=juce::File{}) {
                         rememberDirectory("openInstrumentDirectory",lastSF2);e->announceLoaded=true;if(lastSF2.hasFileExtension("lsfx")){e->loadPreset(lastSF2);}else e->proc.loadFile(lastSF2);
@@ -3131,7 +3131,7 @@ private:
                 if(file==juce::File{}) {e->endImport();return;}
                 rememberDirectory(single?"importProgramDirectory":"importBankDirectory",file);
                 if(single&&file.hasFileExtension("sfz")) {e->finishImport(e->proc.importSFZ(file,pack(destBank,destProgram),ch));return;}
-                if(!file.hasFileExtension("sf2;sf3;gig;td0;img")) {e->endImport("Unsupported file format");return;}
+                if(!file.hasFileExtension("sf2;sf3;gig;td0;img;akai")) {e->endImport("Unsupported file format");return;}
                 e->scanImport(file,single,ch,destBank,destProgram);
             }});
         });
@@ -3152,7 +3152,7 @@ private:
         juce::Component::SafePointer<Editor> safe(this);
         const auto startRevision=proc.getRevision();
         catalogThread=std::thread([safe,file,single,ch,destBank,destProgram,startRevision]{
-            auto data=std::make_shared<CatalogResult>();if(file.hasFileExtension("gig;td0;img")){try{for(const auto& x:lsfx::instrument::legacyCatalog(lsfx::instrument::pathOf(file)))data->presets.push_back({x.first.first,x.first.second,lsfx::instrument::js(x.second),file.getFullPathName(),x.first.first,x.first.second});}catch(const std::exception& ex){data->error=juce::String::fromUTF8(ex.what());}}else *data=inspectSF2(file);
+            auto data=std::make_shared<CatalogResult>();if(file.hasFileExtension("gig;td0;img;akai")){try{for(const auto& x:lsfx::instrument::legacyCatalog(lsfx::instrument::pathOf(file)))data->presets.push_back({x.first.first,x.first.second,lsfx::instrument::js(x.second),file.getFullPathName(),x.first.first,x.first.second});}catch(const std::exception& ex){data->error=juce::String::fromUTF8(ex.what());}}else *data=inspectSF2(file);
             juce::MessageManager::callAsync([safe,file,single,ch,destBank,destProgram,data,startRevision]{if(auto* e=safe.getComponent()) {
                 e->catalogBusy=false; if(e->catalogThread.joinable()) e->catalogThread.join(); e->refresh(true);
                 if(e->proc.getRevision()!=startRevision) {e->endImport("Instrument changed; import cancelled");return;}
