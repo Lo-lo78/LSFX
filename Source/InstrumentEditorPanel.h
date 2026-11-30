@@ -349,7 +349,7 @@ private:
     void browseSourceInstrument(){
         if(busy||chooser)return;
         focus(importInstrumentButton);
-        chooser=std::make_unique<juce::FileChooser>("Import instrument into current editor slot",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>("Import instrument into current editor slot",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig",true,false,this);
         juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){
             const auto f=fc.getResult();juce::MessageManager::callAsync([safe,f]{if(auto* e=safe.getComponent()){
@@ -357,6 +357,7 @@ private:
                 rememberDirectory("editorSourceLibraryDirectory",f);
                 e->runJob([f]{JobResult job;
                     if(f.hasFileExtension("sfz")){job.choices.push_back({0,0,f.getFileNameWithoutExtension(),f.getFullPathName(),0,0});}
+                    else if(f.hasFileExtension("gig")){for(const auto& item:lsfx::instrument::GigReader(lsfx::instrument::pathOf(f)).catalog())job.choices.push_back({item.first.first,item.first.second,lsfx::instrument::js(item.second),f.getFullPathName(),item.first.first,item.first.second});}
                     else {lsfx::sf2export::Source src(lsfx::instrument::pathOf(f));for(const auto& item:src.presets){
                         const auto bank=item.first.first,program=item.first.second;if(bank<0||bank>128||program<0||program>127)continue;
                         auto name=lsfx::instrument::sf2Name(src.ph,item.second*38);if(name.empty())name="Unnamed program";
@@ -393,7 +394,7 @@ private:
         if(busy||chooser)return;
         auto choose=[this]{
             focus(importLibraryButton);
-            chooser=std::make_unique<juce::FileChooser>("Import entire SF2 or SFZ into editor project",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz",true,false,this);
+            chooser=std::make_unique<juce::FileChooser>("Import entire SF2, SFZ or GIG into editor project",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig",true,false,this);
             juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
             chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){
                 const auto f=fc.getResult();juce::MessageManager::callAsync([safe,f]{if(auto* e=safe.getComponent()){

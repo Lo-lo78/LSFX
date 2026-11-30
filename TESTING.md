@@ -369,3 +369,7 @@ Run `python Tests/FluidNotePatchTest.py`. The generated CMake implementation exe
 ### 0.99.2 – Export preset source labels
 
 - Verify preset names in exported SF2 include a short source filename label, or SFZ for converted programs; long names retain the suffix within 19 ASCII characters plus NUL. Distinct source filename prefixes are disambiguated. Verify bank/program numbers, PCM and dependency reuse remain unchanged.
+
+## 0.99.6 TEST1 GIG import
+
+Build LSFXGigImportSmoke and run it with a local GIG library. The test piano is not included in source or release artifacts. On the supplied GigaPiano, expected Bank 0 Program 0 = 93 referenced samples / 264 nonempty velocity zones and Bank 0 Program 1 = 54 / 176. Verify Alt+O, both programs, velocity changes, stereo, note off, map transfer into editor, project reload, SF2 export. Verify existing SF2/SFZ loading. This is a RAM-resident approximation, not a complete GIG playback engine.

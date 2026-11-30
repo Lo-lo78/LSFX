@@ -68,7 +68,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
     return a;
 }
 constexpr int channels = 16;
-constexpr auto lsfxVersion="0.99.5";
+constexpr auto lsfxVersion="0.99.6";
 constexpr auto lsfxReleaseDate="30 November 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
@@ -177,7 +177,7 @@ std::vector<Preset> catalogSF2(fluid_synth_t* synth,int font,const juce::String&
 juce::String sourceName(const juce::String& path) {
     const juce::File f(path);
     if(f.hasFileExtension("lsfx-instrument"))return "Project "+f.getFileNameWithoutExtension();
-    return (f.hasFileExtension("sfz")?juce::String("SFZ "):juce::String("SF2 "))+f.getFileNameWithoutExtension();
+    return (f.hasFileExtension("gig")?juce::String("GIG "):f.hasFileExtension("sfz")?juce::String("SFZ "):juce::String("SF2 "))+f.getFileNameWithoutExtension();
 }
 struct CatalogResult { std::vector<Preset> presets; juce::String error; };
 CatalogResult inspectSF2(const juce::File& file) {
@@ -597,11 +597,11 @@ public:
     }
     void loadFile(const juce::File& f) {
         setCurrentPresetFile(juce::File{});
-        if(f.hasFileExtension("sfz;lsfx-instrument")) setUiChannel(0);
-        if(f.hasFileExtension("sf2;sf3") && midiFX->getIndex()==1 && effects->getIndex()==0)
+        if(f.hasFileExtension("sfz;gig;lsfx-instrument")) setUiChannel(0);
+        if(f.hasFileExtension("sf2;sf3;gig") && midiFX->getIndex()==1 && effects->getIndex()==0)
             effects->setValueNotifyingHost(effects->convertTo0to1(3.0f));
         auto p=initialPrograms(f.hasFileExtension("sfz"));
-        load(f.getFullPathName(),p,emptyControls(),{},0,f.hasFileExtension("lsfx-instrument"),InstrumentGains{},-1,-1,lsfx::NoteAssignments{},f.hasFileExtension("lsfx-instrument"));
+        load(f.getFullPathName(),p,emptyControls(),{},0,f.hasFileExtension("lsfx-instrument;gig"),InstrumentGains{},-1,-1,lsfx::NoteAssignments{},f.hasFileExtension("lsfx-instrument;gig"));
     }
     juce::AudioParameterFloat& gainParameter() { return *gain; }
     juce::AudioParameterFloat& channelGainParameter(int ch) { return *channelGain[static_cast<size_t>(ch)]; }
@@ -888,7 +888,7 @@ public:
                 e.clear=entry->getBoolAttribute("clear",false);
                 if(e.program>=-1&&lsfx::validAddress(e.bank,e.program<0?0:e.program)) {
                     if(e.clear&&e.path.isEmpty()) edits.push_back(std::move(e));
-                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3;lsfx-instrument")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
+                    else if(!e.clear&&lsfx::validAddress(e.sourceBank,e.sourceProgram)&&juce::File::isAbsolutePath(e.path)&&(juce::File(e.path).hasFileExtension("sf2;sf3;gig;lsfx-instrument")||(e.program>=0&&juce::File(e.path).hasFileExtension("sfz")))) edits.push_back(std::move(e));
                 }
             }
             const auto basePath=x->getStringAttribute("file");
@@ -1309,7 +1309,7 @@ private:
             std::unique_ptr<Engine> fresh;
             std::vector<Preset> presets;
             std::map<juce::String,std::vector<CCLabel>> labels;
-            juce::String error;
+            juce::String error, gigNotice;
             const bool empty=r.path.isEmpty()&&r.edits.empty();
             if(!empty) {
                 if(r.path.isNotEmpty()&&!juce::File(r.path).existsAsFile()) error="SoundFont not found: "+r.path;
@@ -1341,6 +1341,12 @@ private:
                         auto source=[&](const juce::String& path)->const std::vector<Preset>* {
                             if(auto it=sources.find(path);it!=sources.end()) return &it->second;
                             if(!juce::File(path).existsAsFile()) {error="SoundFont not found: "+path;return nullptr;}
+                            if(juce::File(path).hasFileExtension("gig")){
+                                try{using namespace lsfx::instrument;auto imported=importGigLibrary(pathOf(juce::File(path)));juce::AudioFormatManager formats;formats.registerBasicFormats();
+                                    auto bank=std::make_unique<FluidProjectBank>(imported.programs,[&](const Sample& sample){return decode(formats,sample);});fresh->projectBanks.push_back(std::move(bank));const int font=fresh->projectBanks.back()->install(fresh->synth);if(fresh->font<0)fresh->font=font;
+                                    std::vector<Preset> list;for(const auto& item:imported.programs){auto a=item.first;list.push_back({a.first,a.second,js(item.second.name),path,a.first,a.second,font,-1});}gigNotice="; experimental GIG: velocity layers only, other dimensions and original synthesis settings approximated";return &sources.emplace(path,std::move(list)).first->second;
+                                }catch(const std::exception& ex){error="Cannot open GIG: "+juce::String::fromUTF8(ex.what());return nullptr;}
+                            }
                             if(juce::File(path).hasFileExtension("lsfx-instrument")){
                                 try{using namespace lsfx::instrument;auto library=playableProject(openLibraryProject(juce::File(path)));juce::AudioFormatManager formats;formats.registerBasicFormats();
                                     auto bank=std::make_unique<FluidProjectBank>(library,[&](const Sample& sample){return decode(formats,sample);});int font=-1;if(!bank->empty()){fresh->projectBanks.push_back(std::move(bank));font=fresh->projectBanks.back()->install(fresh->synth);if(fresh->font<0)fresh->font=font;}
@@ -1457,7 +1463,7 @@ private:
               loadingSerial=0; failedSerial=error.isNotEmpty()?r.serial:~uint64_t(0);
               { std::lock_guard<std::mutex> ui(viewMutex);
                 view.ready=error.isEmpty()&&!empty; view.labels=std::move(labels); view.path=mapDisplayPath(r.path,r.edits); view.presets=error.isEmpty()?std::move(presets):std::vector<Preset>{}; view.loading=false;
-                view.status=error.isNotEmpty()?error:empty?"No SoundFont loaded":"Loaded: "+juce::File(view.path).getFileName()+"; "+juce::String(static_cast<int>(view.presets.size()))+" mapped programs"+(sf2MultiOutput?juce::String():juce::String("; SF2 Main 1/2 only"));
+                view.status=error.isNotEmpty()?error:empty?"No SoundFont loaded":"Loaded: "+juce::File(view.path).getFileName()+"; "+juce::String(static_cast<int>(view.presets.size()))+" mapped programs"+(sf2MultiOutput?juce::String():juce::String("; SF2 Main 1/2 only"))+gigNotice;
                 ++view.revision;
               }
             }
@@ -1547,9 +1553,9 @@ public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), proc(p) {
         setWantsKeyboardFocus(true);
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
-        title.setText(sf2MultiOutput?"LSFX 0.99.5":"LSFX 0.99.5 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
+        title.setText(sf2MultiOutput?"LSFX 0.99.6":"LSFX 0.99.6 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
-        setup(open,"Open SF2 or SFZ",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
+        setup(open,"Open SF2, SFZ or GIG",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
         open.setDescription("Alt+O"); parameters.setDescription("Alt+L"); channel.setDescription("Alt+M"); bank.setDescription("Alt+K"); program.setDescription("Alt+P"); level.setDescription("Alt+G");
         grid.setDescription({}); value.setDescription({});
@@ -1616,7 +1622,7 @@ public:
         setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, LSFX link presets and self-contained LSFX Instrument Projects.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST1: uncompressed GIG 1/2 PCM, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -1767,7 +1773,7 @@ private:
     juce::Label title,status,channelLabel,bankLabel,programLabel,levelLabel,gridTitle,hint,levelReadout,valueReadout;
     juce::Rectangle<int> gridArea,gridPageBounds;
     ljuno::IncrementalParameterSearch search;
-    Keyed<juce::TextButton> open{"Open SF2 or SFZ"},parameters{"Parameters"},closeGrid{"Close parameters"};
+    Keyed<juce::TextButton> open{"Open SF2, SFZ or GIG"},parameters{"Parameters"},closeGrid{"Close parameters"};
     Keyed<juce::ComboBox> channel,bank,program;
     Keyed<GridNavigator> grid;
     Keyed<juce::TextButton> presetsButton{"Preset browser"},saveButton{"Save preset"},saveAsButton{"Save preset as"};
@@ -2971,7 +2977,7 @@ private:
         if(!snapshot.ready||snapshot.presets.empty()) {exportMessage("The map is empty. Nothing to export.",from);return;}
         std::vector<lsfx::sf2export::Entry> entries;
         for(const auto& p:snapshot.presets) {
-            if(!juce::File(p.path).hasFileExtension("sf2;sfz;lsfx-instrument")) {exportMessage("Export supports PCM16/PCM24 SF2 and sampled SFZ sources only. Nothing was exported.",from);return;}
+            if(!juce::File(p.path).hasFileExtension("sf2;sfz;gig;lsfx-instrument")) {exportMessage("Export supports SF2, sampled SFZ, experimental GIG and instrument projects only. Nothing was exported.",from);return;}
             if(p.bank>128) {exportMessage("A mapped bank is outside the standard SF2 range 0 to 128. Nothing was exported.",from);return;}
             entries.push_back({exportPath(juce::File(p.path)),p.sourceBank,p.sourceProgram,p.bank,p.program});
         }
@@ -3013,8 +3019,8 @@ private:
                 std::map<lsfx::sf2export::Path,lsfx::sfzexport::Report> sourceReports;std::set<lsfx::sf2export::Path> emptySources;std::vector<lsfx::sf2export::Entry> playable;
                 for(auto& entry:entries) {
                     lsfx::sf2export::checkCancel(&job->cancel);
-                    if(lsfx::sfzexport::lower(entry.path.extension().u8string())==".lsfx-instrument"){
-                        using namespace lsfx::instrument;const auto original=entry.path;auto lib=embedded.find(original);if(lib==embedded.end())lib=embedded.emplace(original,playableProject(openLibraryProject(fileOf(original)))).first;
+                    if(lsfx::sfzexport::lower(entry.path.extension().u8string())==".lsfx-instrument"||lsfx::sfzexport::lower(entry.path.extension().u8string())==".gig"){
+                        using namespace lsfx::instrument;const auto original=entry.path;auto lib=embedded.find(original);if(lib==embedded.end()){if(fileOf(original).hasFileExtension("gig")){auto imported=importGigLibrary(original);for(const auto& w:imported.warnings)job->report+="GIG: "+js(w)+"\n";lib=embedded.emplace(original,std::move(imported.programs)).first;}else lib=embedded.emplace(original,playableProject(openLibraryProject(fileOf(original)))).first;}
                         const Address addr{entry.sourceBank,entry.sourceProgram};auto it=lib->second.find(addr);require(it!=lib->second.end(),"Project program no longer exists");auto key=std::make_tuple(original,addr.first,addr.second);auto found=projectConverted.find(key);
                         if(found==projectConverted.end()){auto intermediate=std::make_unique<juce::TemporaryFile>(juce::String(".sf2"));Library one;one.emplace(addr,it->second);lsfx::sfzexport::Report report;{std::fstream out(pathOf(intermediate->getFile()),std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot create project export intermediate");writeSF2Library(it->second,one,out,[&](const Sample& sample){return lsfx::instrument::decode(formats,sample);},&report,highResolution,&job->cancel);}job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": converted regions "+juce::String(juce::int64(report.regions))+", omitted "+juce::String(juce::int64(report.skipped))+"\n";for(const auto& w:report.warnings)job->report+="Project bank "+juce::String(addr.first)+", program "+juce::String(addr.second)+": "+js(w)+"\n";found=projectConverted.emplace(key,std::move(intermediate)).first;}
                         entry.path=pathOf(found->second->getFile());entry.fromSfz=it->second.format==Format::sfz;entry.embeddedProject=true;playable.push_back(entry);continue;
@@ -3086,7 +3092,7 @@ private:
         auto fallback=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         const auto previous=setting("instrumentPath");if(juce::File::isAbsolutePath(previous)&&juce::File(previous).getParentDirectory().isDirectory())fallback=juce::File(previous).getParentDirectory();
         auto start=recalledDirectory("openInstrumentDirectory",fallback);
-        chooser=std::make_unique<juce::FileChooser>("Open SF2, SFZ, preset or instrument project",start,"*.sf2;*.sfz;*.lsfx;*.lsfx-instrument",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>("Open SF2, SFZ, GIG, preset or instrument project",start,"*.sf2;*.sfz;*.gig;*.lsfx;*.lsfx-instrument",true,false,this);
         juce::Component::SafePointer<Editor> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectMultipleItems,[safe,returnId](const juce::FileChooser& fc) {
             const auto files=fc.getResults();
@@ -3094,7 +3100,7 @@ private:
                 e->chooser.reset();
                 if(!files.isEmpty()) {
                     juce::File lastSF2;juce::Array<juce::File> sfzs;
-                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3;lsfx;lsfx-instrument"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
+                    for(const auto& f:files)if(f.hasFileExtension("sf2;sf3;gig;lsfx;lsfx-instrument"))lastSF2=f;else if(f.hasFileExtension("sfz"))sfzs.add(f);
                     e->pendingBrowserPreset=juce::File{};
                     if(lastSF2!=juce::File{}) {
                         rememberDirectory("openInstrumentDirectory",lastSF2);e->announceLoaded=true;if(lastSF2.hasFileExtension("lsfx")){e->loadPreset(lastSF2);}else e->proc.loadFile(lastSF2);
@@ -3116,7 +3122,7 @@ private:
         importInProgress=true; pendingReturnMessage.clear(); chooserReturn=single?38:37; rememberFocus(chooserReturn);
         const int ch=selectedChannel(),code=proc.current(ch),destBank=bank.getSelectedId()>0?bank.getSelectedId()-1:code>>7,destProgram=program.getSelectedId()>0?program.getSelectedId()-1:code&127;
         auto start=recalledDirectory(single?"importProgramDirectory":"importBankDirectory",juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
-        chooser=std::make_unique<juce::FileChooser>(single?"Import SF2 or SFZ program":"Import SF2 bank",start,single?"*.sf2;*.sfz":"*.sf2",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>(single?"Import SF2, SFZ or GIG program":"Import SF2 or GIG bank",start,single?"*.sf2;*.sfz;*.gig":"*.sf2;*.gig",true,false,this);
         juce::Component::SafePointer<Editor> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe,single,ch,destBank,destProgram](const juce::FileChooser& fc){
             const auto file=fc.getResult();
@@ -3125,7 +3131,7 @@ private:
                 if(file==juce::File{}) {e->endImport();return;}
                 rememberDirectory(single?"importProgramDirectory":"importBankDirectory",file);
                 if(single&&file.hasFileExtension("sfz")) {e->finishImport(e->proc.importSFZ(file,pack(destBank,destProgram),ch));return;}
-                if(!file.hasFileExtension("sf2;sf3")) {e->endImport("Unsupported file format");return;}
+                if(!file.hasFileExtension("sf2;sf3;gig")) {e->endImport("Unsupported file format");return;}
                 e->scanImport(file,single,ch,destBank,destProgram);
             }});
         });
@@ -3146,7 +3152,7 @@ private:
         juce::Component::SafePointer<Editor> safe(this);
         const auto startRevision=proc.getRevision();
         catalogThread=std::thread([safe,file,single,ch,destBank,destProgram,startRevision]{
-            auto data=std::make_shared<CatalogResult>(inspectSF2(file));
+            auto data=std::make_shared<CatalogResult>();if(file.hasFileExtension("gig")){try{for(const auto& x:lsfx::instrument::GigReader(lsfx::instrument::pathOf(file)).catalog())data->presets.push_back({x.first.first,x.first.second,lsfx::instrument::js(x.second),file.getFullPathName(),x.first.first,x.first.second});}catch(const std::exception& ex){data->error=juce::String::fromUTF8(ex.what());}}else *data=inspectSF2(file);
             juce::MessageManager::callAsync([safe,file,single,ch,destBank,destProgram,data,startRevision]{if(auto* e=safe.getComponent()) {
                 e->catalogBusy=false; if(e->catalogThread.joinable()) e->catalogThread.join(); e->refresh(true);
                 if(e->proc.getRevision()!=startRevision) {e->endImport("Instrument changed; import cancelled");return;}
@@ -3243,6 +3249,7 @@ private:
         if(gridOpen) {if(changed||code!=gridShownCode) {gridShownCode=code;rebuildGrid();} else refreshGridValues();}
         if(announceLoaded&&!cached.loading&&!chooser&&!returnFromChooser&&!importInProgress&&hasKeyboardFocus(true)) {
             announceLoaded=false;
+            if(cached.status.contains("experimental GIG")&&openBatchNotice.isEmpty())openBatchNotice="; GIG TEST1";
             if(openBatchNotice.isNotEmpty()) {if(auto* c=juce::Component::getCurrentlyFocusedComponent();c&&isParentOf(c))speak(*c,cached.status+openBatchNotice);openBatchNotice.clear();}
             else if(bank.hasKeyboardFocus(true)&&(cached.status.startsWith("Loaded:")||cached.path.isEmpty())) publishReturnedFocus(bank);
             else if(program.hasKeyboardFocus(true)&&(cached.status.startsWith("Loaded:")||cached.path.isEmpty())) publishReturnedFocus(program);

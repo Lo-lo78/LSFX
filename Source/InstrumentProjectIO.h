@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "InstrumentProject.h"
 #include "InstrumentSourceImport.h"
+#include "GigImport.h"
 namespace lsfx::instrument {
 inline juce::String js(const std::string& s) {return juce::String::fromUTF8(s.c_str());}
 inline std::string ss(const juce::String& s) {return s.toStdString();}
@@ -34,6 +35,7 @@ inline Sample importSample(juce::AudioFormatManager& formats,const juce::File& f
     if(externalSFZ){reader.reset(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b->data(),b->size(),false)));if(!reader||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->sampleRate<400||reader->sampleRate>384000)throw sfzexport::SampleUnavailable("Cannot decode SFZ sample or unsupported audio format");require(reader->lengthInSamples<=((std::numeric_limits<int>::max)()-64),"SFZ sample exceeds supported frame limit");}else reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
 }
 inline SourceImport importLoadedSource(const juce::File& file,int bank,int program) {
+    if(file.hasFileExtension("gig"))return GigReader(pathOf(file)).one({bank,program});
     if(file.hasFileExtension("sf2"))return importSF2Program(pathOf(file),bank,program);
     require(file.hasFileExtension("sfz"),"Unsupported instrument source");
     juce::AudioFormatManager formats;formats.registerBasicFormats();
@@ -42,6 +44,7 @@ inline SourceImport importLoadedSource(const juce::File& file,int bank,int progr
         return a;});
 }
 inline LibraryImport importSourceLibrary(const juce::File& file){
+    if(file.hasFileExtension("gig"))return importGigLibrary(pathOf(file));
     if(file.hasFileExtension("sf2"))return importSF2Library(pathOf(file));
     auto imported=importLoadedSource(file,0,0);Library programs;programs.emplace(Address{0,0},std::move(imported.project));return finishLibraryImport(std::move(programs),std::move(imported.warnings));
 }
@@ -158,6 +161,7 @@ class MappedSourceReader {
     struct Font { sf2export::Source source; SF2ImportCache cache; explicit Font(const Path& p):source(p){} };
     std::map<Path,std::unique_ptr<Font>> fonts;
     std::map<Path,Library> projects;
+    std::map<Path,std::unique_ptr<GigReader>> gigs;
     std::map<std::tuple<Path,int,int>,SourceImport> imported;
 public:
     SourceImport read(const sf2export::Entry& e) {
@@ -168,6 +172,8 @@ public:
         if(file.hasFileExtension("sf2")) {
             auto& font=fonts[e.path];if(!font)font=std::make_unique<Font>(e.path);
             result=importSF2Program(font->source,e.sourceBank,e.sourceProgram,font->cache);
+        }else if(file.hasFileExtension("gig")){
+            auto& gig=gigs[e.path];if(!gig)gig=std::make_unique<GigReader>(e.path);result=gig->one({e.sourceBank,e.sourceProgram});
         }else if(file.hasFileExtension("lsfx-instrument")){
             auto it=projects.find(e.path);if(it==projects.end())it=projects.emplace(e.path,playableProject(openLibraryProject(file))).first;
             auto slot=it->second.find({e.sourceBank,e.sourceProgram});require(slot!=it->second.end(),"Project program no longer exists");result.project=slot->second;

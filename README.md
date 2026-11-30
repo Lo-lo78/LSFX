@@ -1,4 +1,4 @@
-# LSFX 0.99.5
+# LSFX 0.99.6 TEST1
 
 30 November 2026 · Windows x64 VST3 · Lo-lo
 
@@ -14,6 +14,10 @@ LSFX brings the programmable multitimbral sampler workflow to REAPER, with keybo
 - Native SF2.04 24-bit audio import, preview and export; 16-bit export remains available. SFZ and SF2 programs keep their native synthesis format within an editable project.
 - Assemble, extract, edit and export instruments without changing original source files. Missing SFZ samples are reported and only unavailable regions are omitted where possible.
 - Accessible menus, silent navigation boundaries, parameter grids, contextual modulation views and focus restoration.
+
+## Experimental GIG import (0.99.6 TEST1)
+
+Alt+O opens uncompressed GIG 1/2 PCM16/24 libraries. Instruments are assigned to their original bank/program addresses. Stereo interleaved audio, key ranges, velocity splits (including valid custom limits), tuning and supported loops enter the existing editable SF2 zone model. Load and decoding run on the background loader. GIG playback uses RAM, not disk streaming. Import current LSFX map in the Instrument Editor and SF2 export reuse this model. Non-velocity performance dimensions are fixed to their first position; release-trigger samples, pedal resonance switching, original envelopes, filters and modulation are not reproduced exactly. Compressed and GIG3 dimension tables are not supported in this test. Original GIG files are never modified. No disk images are supported.
 
 ## Keyboard theme and customizable shortcuts (0.99.5)
 
