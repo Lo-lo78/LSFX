@@ -1,6 +1,6 @@
-# LSFX 0.99.4
+# LSFX 0.99.5
 
-29 November 2026 · Windows x64 VST3 · Lo-lo
+30 November 2026 · Windows x64 VST3 · Lo-lo
 
 **Accessible Multitimbral Sampler and Universal Instrument Editor**
 
@@ -15,13 +15,15 @@ LSFX brings the programmable multitimbral sampler workflow to REAPER, with keybo
 - Assemble, extract, edit and export instruments without changing original source files. Missing SFZ samples are reported and only unavailable regions are omitted where possible.
 - Accessible menus, silent navigation boundaries, parameter grids, contextual modulation views and focus restoration.
 
-## Keyboard theme and customizable shortcuts (0.99.4)
+## Keyboard theme and customizable shortcuts (0.99.5)
 
 The default Ctrl+Alt+K switches Standard / Keyboard independently in four parameter surfaces: main Parameters (Alt+L), Instrument Editor (Alt+T) F3 Zones, F4 modulation by destination and F5 modulation by source. Preferences are stored locally, not in presets or projects. On entering a Keyboard grid, the screen reader announces Keyboard; Standard adds nothing. The original Standard navigation remains available.
 
 In Keyboard, the 36 positions are 1234567890, QWERTYUIOP, ASDFGHJKL, ZXCVBNM. Up/Down edits the value, Left/Right changes Step, Page Up/Down makes larger adjustments, Home/End sets maximum/minimum, Backspace resets where supported, and Alt+Up/Down moves between 36-position blocks. Unused positions and boundaries are silent. F3 selects parameters within the current zone; F4/F5 select modulator fields in row order, within the current modulation context. In F5 the source selector remains unchanged; Tab moves to the modulator grid. Ctrl+Up/Down still moves between zones; the existing project bank/program navigation remains intact.
 
 Edit Shortcuts is available through Tab immediately before About on the main surface, and after Value in the general parameter grid, without its own shortcut. The 66 configurable assignments cover main controls, contextual navigation, Instrument Editor F1–F6 and its editing commands, and selected preset browser commands. Up/Down selects and announces a command, Enter captures a new chord, Delete disables, Alt+S finds by chord (repeat to find another context), Reset selected/Reset all restores defaults, OK saves, Cancel discards. Identical chords may coexist in distinct contexts; overlapping contexts are checked for conflicts. The native text editing, Tab, Escape, fixed Keyboard selection keys and structural grid gestures remain available. Shortcut descriptions on controls follow assignments. Shortcuts described in this guide are the defaults.
+
+NVDA+Up reads the current command and assigned shortcut in Edit Shortcuts. About is the last main Tab control, immediately after Edit Shortcuts.
 
 ## Getting started
 

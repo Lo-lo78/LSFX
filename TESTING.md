@@ -1,3 +1,7 @@
+# 0.99.5 — Release verification (30 November 2026)
+
+- Verify About and package version, NVDA+Up on the selected shortcut row, and main Tab order (Edit Shortcuts then About). Repeat the Keyboard and shortcut checks below.
+
 # 0.99.4 — Release verification (29 November 2026)
 
 - Verify main Alt+L and editor F3/F4/F5 independently toggle with Ctrl+Alt+K and retain choices after closing/reopening. Test direct keys, silent boundaries, value editing and modulation field navigation, zone and bank/program changes. F5 source selector retains its original navigation.

@@ -1,5 +1,9 @@
 # LSFX development history (historical TEST builds, not current instructions)
 
+## 0.99.5 — 30 November 2026
+
+Includes the four independent Keyboard themes and 66 contextual shortcut assignments, with corrected shortcut current-row accessibility and main Tab order. About and both guides updated.
+
 ## 0.99.4 — 29 November 2026
 
 Adds persistent independent Standard/Keyboard navigation in general parameters and editor pages F3–F5, and an accessible contextual shortcut editor. No changes to the synthesis, sample import/export or serialization implementation. Windows build and NVDA validation pending.
