@@ -1,0 +1,3 @@
+#include "../Source/AkaiImport.h"
+#include <iostream>
+int main(int argc,char** argv){if(argc!=2){std::cerr<<"Usage: LSFXAkaiImportSmoke file.td0 or file.img\n";return 2;}try{auto r=lsfx::instrument::AkaiReader(std::filesystem::u8path(argv[1])).all();for(auto& x:r.programs){auto& p=x.second;p.validate(true);std::cout<<x.first.first<<":"<<x.first.second<<" "<<p.name<<"; "<<p.samples.size()<<" samples; "<<p.zones.size()<<" zones\n";for(auto& z:p.zones)std::cout<<z.low<<"-"<<z.high<<" "<<p.samples.at(z.sample).name<<" "<<p.samples.at(z.sample).frames<<" frames\n";}for(auto& w:r.warnings)std::cout<<w<<"\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

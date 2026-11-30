@@ -44,7 +44,7 @@ jobs:
       - name: Build native FluidSynth smoke test
         shell: pwsh
         run: |
-          cmake --build build --config Release --target LSFXGigImportSmoke LSFXParameterKeyboardTest LSFXShortcutSettingsTest LSFXFluidSmoke LSFXFluidNoteRoutingSmoke LSFXNoteRouteGroupsTest LSFXGridNavigationTest LSFXFluidMapSmoke LSFXVirtualProgramMapTest LSFXChannelCompressorTest LSFXSoundFontExportTest LSFXSfzSoundFontExportTest LSFXInstrumentProjectTest LSFXInstrumentLargeSampleTest LSFXFluidEditorBankTest --parallel 2 2>&1 | Tee-Object -FilePath logs/fluid-smoke-build.txt
+          cmake --build build --config Release --target LSFXAkaiImportSmoke LSFXGigImportSmoke LSFXParameterKeyboardTest LSFXShortcutSettingsTest LSFXFluidSmoke LSFXFluidNoteRoutingSmoke LSFXNoteRouteGroupsTest LSFXGridNavigationTest LSFXFluidMapSmoke LSFXVirtualProgramMapTest LSFXChannelCompressorTest LSFXSoundFontExportTest LSFXSfzSoundFontExportTest LSFXInstrumentProjectTest LSFXInstrumentLargeSampleTest LSFXFluidEditorBankTest --parallel 2 2>&1 | Tee-Object -FilePath logs/fluid-smoke-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test keyboard navigation
         shell: pwsh

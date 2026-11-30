@@ -145,3 +145,8 @@ add_executable(LSFXGigImportSmoke Tests/GigImportSmoke.cpp)
 if(WIN32)
     target_compile_definitions(LSFXGigImportSmoke PRIVATE NOMINMAX)
 endif()
+
+add_executable(LSFXAkaiImportSmoke Tests/AkaiImportSmoke.cpp)
+if(WIN32)
+    target_compile_definitions(LSFXAkaiImportSmoke PRIVATE NOMINMAX)
+endif()

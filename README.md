@@ -1,4 +1,4 @@
-# LSFX 0.99.6 TEST1.3
+# LSFX 0.99.6 TEST2
 
 30 November 2026 · Windows x64 VST3 · Lo-lo
 
@@ -86,3 +86,7 @@ SF2 and SFZ do not have identical synthesis semantics. Velocity curves and other
 ## Build and verification
 
 This release promotes the user-validated TEST57 without changes to synthesis, routing, conversion or project serialization. Push to main and download the Windows x64 artifact from GitHub Actions. See [testing](TESTING.md), [development history](Doc/DEVELOPMENT_HISTORY.md) and [third-party and licensing notes](THIRD_PARTY.md). Plug-in IDs and project format v5 remain unchanged. Complete applicable dependency source/relinking and licence distribution obligations before publishing binaries. Original sample library licences continue to apply to exported instruments.
+
+## Experimental Akai floppy import (TEST2)
+
+Alt+O accepts `.td0` (normal compression, 80 cylinders, 2 sides, 10 usable 1024-byte sectors per track) and raw `.img` Akai S1000/S3000 floppies. Program addresses, keygroups, velocity ranges, signed PCM16 and sample rates are imported into the existing map and Instrument Editor; export to SF2 or LSFX Instrument Project is available. Constant-pitch flags are imported; envelope timing and one-shot release are approximations, not hardware emulation. Gain, filter and modulation laws, stereo pairing, exclusive groups, advanced TD0 compression, CD/hard disk images and S900 are not implemented. Original files are read-only.

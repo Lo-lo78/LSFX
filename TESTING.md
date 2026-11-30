@@ -380,3 +380,6 @@ Reopen original GigaPiano, not a project or SF2 produced by TEST1/1.1. Compresse
 
 ## TEST1.3 GIG amplitude envelope
 Reopen the original GIG. Verify both programs, short and long notes, note-off tails and CC64. The reference piano has 264 and 176 zones respectively. Imported release ranges are 300–4960 ms and 350–3440 ms respectively. The finite 60 s second decay with full first-stage sustain maps to the SF2 single decay stage; preattack, controller-driven EG and release-trigger dimensions remain unsupported.
+
+### TEST2 Akai
+Run `LSFXAkaiImportSmoke path/to/ROLTR707.TD0`. Expected: bank 0, program 0, ROLAND TR707, 15 samples and 15 zones, MIDI keys 47–58 and 60–62. Repeat with an extracted raw 1.6 MB image. Check playback and export in REAPER. No private library audio is included in this repository.
