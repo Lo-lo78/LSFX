@@ -38,7 +38,7 @@ public:
         list.setModel (this);
         list.setWantsKeyboardFocus (true);
         list.onKey = [this] (const juce::KeyPress& key) { return keyPressed (key, &list); };
-        list.setTitle ("Commands and assigned shortcuts");
+        list.setTitle ("Commands and assigned shortcuts"); // replaced by the selected row on open
         list.setMultipleSelectionEnabled (false);
         list.setRowHeight (28);
         capture.setTitle ("Press new shortcut");
@@ -76,6 +76,7 @@ public:
         status.setText ("", juce::dontSendNotification);
         list.updateContent();
         list.selectRow (0);
+        updateCurrentRowAccessibility();
         setVisible (true);
         toFront (false);
         focus (list);
@@ -131,14 +132,25 @@ private:
         g.setFont (15.0f);
         g.drawFittedText (getNameForRow (row), 6, 0, w - 12, h, juce::Justification::centredLeft, 1);
     }
+    // NVDA read-current-line queries the focused ListBox itself. Its accessible
+    // name must reflect the selected row, even when no speech event is pending.
+    void updateCurrentRowAccessibility()
+    {
+        const auto row = list.getSelectedRow();
+        const auto title = juce::isPositiveAndBelow (row, getNumRows())
+            ? getNameForRow (row) : juce::String ("Commands and assigned shortcuts");
+        list.setTitle (title);
+    }
     void selectedRowsChanged (int row) override
     {
+        updateCurrentRowAccessibility();
         if (isShowing() && ! capturing && list.hasKeyboardFocus (true)
             && juce::isPositiveAndBelow (row, getNumRows()))
             report (getNameForRow (row));
     }
     void announceSelectedRow()
     {
+        updateCurrentRowAccessibility();
         const auto row = list.getSelectedRow();
         if (juce::isPositiveAndBelow (row, getNumRows()))
             report (getNameForRow (row));
@@ -166,7 +178,7 @@ private:
         return true; // Consume the navigation key even at silent boundaries.
     }
     void returnKeyPressed (int) override { beginCapture(); }
-    void refresh() { list.updateContent(); list.repaint(); }
+    void refresh() { list.updateContent(); updateCurrentRowAccessibility(); list.repaint(); }
     static void focus (juce::Component& target)
     {
         juce::AccessibilityHandler::clearCurrentlyFocusedHandler();

@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Verify shortcut list current-row accessibility
+        run: python Tests/verify_shortcut_current_row.py
       - name: Create log directory
         run: New-Item -ItemType Directory -Force logs | Out-Null
       - name: Validate FluidSynth patch installer
