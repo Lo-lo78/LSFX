@@ -349,7 +349,7 @@ private:
     void browseSourceInstrument(){
         if(busy||chooser)return;
         focus(importInstrumentButton);
-        chooser=std::make_unique<juce::FileChooser>("Import instrument into current editor slot",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig;*.td0;*.img",true,false,this);
+        chooser=std::make_unique<juce::FileChooser>("Import instrument into current editor slot",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig;*.td0;*.img;*.akai",true,false,this);
         juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){
             const auto f=fc.getResult();juce::MessageManager::callAsync([safe,f]{if(auto* e=safe.getComponent()){
@@ -394,7 +394,7 @@ private:
         if(busy||chooser)return;
         auto choose=[this]{
             focus(importLibraryButton);
-            chooser=std::make_unique<juce::FileChooser>("Import entire SF2, SFZ, GIG or Akai into editor project",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig;*.td0;*.img",true,false,this);
+            chooser=std::make_unique<juce::FileChooser>("Import entire SF2, SFZ, GIG or Akai into editor project",recalledDirectory("editorSourceLibraryDirectory",directory()),"*.sf2;*.sfz;*.gig;*.td0;*.img;*.akai",true,false,this);
             juce::Component::SafePointer<InstrumentEditorPanel> safe(this);
             chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe](const juce::FileChooser& fc){
                 const auto f=fc.getResult();juce::MessageManager::callAsync([safe,f]{if(auto* e=safe.getComponent()){

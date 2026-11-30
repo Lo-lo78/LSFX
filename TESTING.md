@@ -383,3 +383,5 @@ Reopen the original GIG. Verify both programs, short and long notes, note-off ta
 
 ### TEST2 Akai
 Run `LSFXAkaiImportSmoke path/to/ROLTR707.TD0`. Expected: bank 0, program 0, ROLAND TR707, 15 samples and 15 zones, MIDI keys 47–58 and 60–62. Repeat with an extracted raw 1.6 MB image. Check playback and export in REAPER. No private library audio is included in this repository.
+
+TEST2.1: run LSFXAkaiImportSmoke on the seven S1000 Lo-Fi Drums raw .akai images. Expected program counts in filename order: bassd-1 53, bassd-2 6, hihats 64, snare-1 1, snare-2 57, toms-1 5, toms-2 63. Native programs remain unchanged; sample-only banks have generated programs. No sample audio is distributed here.

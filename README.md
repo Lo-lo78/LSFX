@@ -90,3 +90,6 @@ This release promotes the user-validated TEST57 without changes to synthesis, ro
 ## Experimental Akai floppy import (TEST2)
 
 Alt+O accepts `.td0` (normal compression, 80 cylinders, 2 sides, 10 usable 1024-byte sectors per track) and raw `.img` Akai S1000/S3000 floppies. Program addresses, keygroups, velocity ranges, signed PCM16 and sample rates are imported into the existing map and Instrument Editor; export to SF2 or LSFX Instrument Project is available. Constant-pitch flags are imported; envelope timing and one-shot release are approximations, not hardware emulation. Gain, filter and modulation laws, stereo pairing, exclusive groups, advanced TD0 compression, CD/hard disk images and S900 are not implemented. Original files are read-only.
+
+### TEST2.1 – Akai raw images and sample-only disks
+Alt+O and the Instrument Editor accept `.akai` raw floppy images directly. If an S1000/S3000 disk has no native programs, LSFX creates one playable program per sample in directory order, preserving PCM16, rate, root note and sample bounds; the keyboard mapping and envelope are generated defaults. If native programs exist, only those programs are imported. S900/S950 (12-bit), DMG and EXS are not supported by this test.
