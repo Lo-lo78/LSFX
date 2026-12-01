@@ -102,3 +102,8 @@ Raw Akai floppy images also accept .ima, .dsk, .raw, .flp, .fdd, .disk, .bin, .d
 
 ## 0.99.6 TEST4 — Roland S-50 / S-550
 Alt+O accepts raw 720 KiB Roland .out and other previously accepted raw image extensions. The reader distinguishes Roland and Akai by the header, imports patches, 12-bit PCM at 15/30 kHz, tone key maps, velocity switching, tuning and loop positions. Sub tones use their stored waveform coordinates. Eight-stage TVA, velocity mix/crossfade, one-shot and alternating loops are approximated; original TVF/LFO/output assignments are not reproduced. S-770, Roland TD0/HFE and other geometries are not supported. Extract ZIPs before import.
+
+
+## TEST5 – Mirage
+
+Experimental Mirage import: raw 440 KiB images (IMG, EDM and supported raw aliases), 8-bit PCM, Lower/Upper, four programs per sound, static paired wavesample balance, approximate tuning and envelopes. SoundProcess/HFE unsupported. Alt+O returns focus to Program after accepting a recognized file; cancellation retains previous focus.

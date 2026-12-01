@@ -394,3 +394,8 @@ Local C++ smoke verification on the supplied library images (deduplicated by SHA
 
 ### TEST4 Roland
 Standalone reader validated on 501_1.OUT (3 patches), 501_2.OUT (8), 502_2.OUT (3), 5501_1.OUT (16). Full Windows build and audio validation pending.
+
+
+## TEST5 – Mirage
+
+TEST5: run the standalone Mirage reader on real 440 KiB images; check both halves, paired wavesample balance, loop bounds, and all four programs. In REAPER, Alt+O then Enter must move focus to Program; cancellation must restore prior focus. Verify loading completion and error announcements with NVDA.

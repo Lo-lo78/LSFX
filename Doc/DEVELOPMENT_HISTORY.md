@@ -288,3 +288,8 @@ Partial source conversion and editable import skip only typed external sample fa
 
 ## 0.99.6 TEST4
 Experimental Roland S-50/S-550 raw floppy import via separate reader and legacy dispatch. Existing Akai and GIG decoders retained.
+
+
+## TEST5 – Mirage
+
+0.99.6 TEST5: experimental Mirage import and automatic Program focus after Alt+O.
