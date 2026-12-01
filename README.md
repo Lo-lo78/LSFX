@@ -1,4 +1,6 @@
-# LSFX 0.99.6 TEST7
+# LSFX 0.99.6 TEST7.1
+
+TEST7.1: Corrected the quick mixer regression test to check all 16 MIDI channels after restoring mute and solo. No DSP or shortcut changes.
 
 30 November 2026 · Windows x64 VST3 · Lo-lo
 

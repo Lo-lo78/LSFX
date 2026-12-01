@@ -171,7 +171,11 @@ void testQuickMixer(const juce::File& sf2,const juce::File& sfz) {
     peak=play();require(peak[0]>1e-5f&&peak[1]<1e-5f,"muted solo channel remains silent");
     require(p.channelGainParameter(0).get()==0.0f&&p.channelGainParameter(1).get()==0.0f,"gain unchanged by mute and solo");
     juce::MemoryBlock state;p.getStateInformation(state);Processor restored;restored.prepareToPlay(44100,256);restored.setStateInformation(state.getData(),int(state.getSize()));waitReady(restored);
-    require(restored.isSolo(0)&&restored.isSolo(1)&&restored.isMuted(1)&&restored.silentMask()==2u,"mute and solo persisted");
+    require(restored.isSolo(0)&&restored.isSolo(1)&&restored.isMuted(1),"mute and solo flags persisted");
+    require(restored.silentMask()==0xfffeu,"restored solo silences all non-solo channels and muted channel 2");
+    require(!restored.toggleSolo(0)&&!restored.toggleSolo(1),"clear restored solo flags");
+    require(restored.silentMask()==2u,"without solo only restored mute remains");
+    require(restored.toggleSolo(0)&&restored.toggleSolo(1),"restore solos before initialize");
     restored.initializeInstance();waitReady(restored,false);require(restored.silentMask()==0&&!restored.isSolo(0)&&!restored.isMuted(1),"initialize resets mute and solo");
     std::cout<<"PASS: quick mixer mute, solo, independent gains and state\n";
 }
