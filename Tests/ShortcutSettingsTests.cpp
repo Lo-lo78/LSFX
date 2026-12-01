@@ -24,14 +24,20 @@ int main(){
             check(local.assigned({'-',0},scope)==indexOf("masterGainDown"));
             check(local.assigned({K::leftKey,ctrl},scope)==indexOf("channelPanLeft"));
             check(local.assigned({K::upKey,ctrl|shift},scope)==indexOf("channelGainUp"));
+            check(local.assigned(programUp,scope)==indexOf("gridPrevProgram"));
+            check(local.assigned(programDown,scope)==indexOf("gridNextProgram"));
+            check(local.assigned(bankUp,scope)==indexOf("gridPrevBank"));
+            check(local.assigned(bankDown,scope)==indexOf("gridNextBank"));
+            for(const auto chord:{programUp,programDown,bankUp,bankDown})
+                check(local.translate(toKey(chord),scope,output)&&fromKey(output)==chord);
         }
         check(local.assigned(up,2)==indexOf("previousZone"));
         check(local.assigned(programUp,2)==indexOf("previousBank"));
-        check(local.assigned(programUp,mainScope)<0&&local.assigned(bankUp,mainScope)<0);
-        check(local.assigned(programUp,gridScope)==indexOf("gridPrevProgram"));
-        check(local.assigned(programDown,gridScope)==indexOf("gridNextProgram"));
-        check(local.assigned(bankUp,gridScope)==indexOf("gridPrevBank"));
-        check(local.assigned(bankDown,gridScope)==indexOf("gridNextBank"));
+        check(local.assigned(programDown,2)==indexOf("nextBank"));
+        check(local.assigned(bankUp,2)<0&&local.assigned(bankDown,2)<0);
+        for(int scope:{4,8,16,32})
+            for(const auto chord:{programUp,programDown,bankUp,bankDown})
+                check(local.assigned(chord,scope)<0);
         check(local.change(indexOf("mainPrevChannel"),{'J',alt}).isEmpty());
         check(!local.translate(toKey(up),mainScope,output));
         check(!local.translate(toKey(up),gridScope,output));
@@ -39,7 +45,12 @@ int main(){
         check(local.translate(toKey({'J',alt}),gridScope,output)&&fromKey(output)==up);
         check(local.change(indexOf("gridPrevProgram"),{'J',alt}).isNotEmpty());
         check(local.change(indexOf("gridPrevProgram"),{'H',alt}).isEmpty());
-        check(local.translate(toKey({'H',alt}),gridScope,output)&&fromKey(output)==programUp);
+        for(int scope:{mainScope,gridScope}) {
+            check(local.translate(toKey({'H',alt}),scope,output)&&fromKey(output)==programUp);
+            check(!local.translate(toKey(programUp),scope,output));
+        }
+        check(local.change(indexOf("gridNextBank"),disabledChord).isEmpty());
+        for(int scope:{mainScope,gridScope}) check(!local.translate(toKey(bankDown),scope,output));
         check(local.change(indexOf("channelMute"),{'X',0}).isEmpty());
         check(local.translate(toKey({'X',0}),mainScope,output)&&fromKey(output)==Chord{'M',0});
         check(local.translate(toKey({'X',0}),gridScope,output)&&fromKey(output)==Chord{'M',0});
@@ -100,6 +111,20 @@ int main(){
         migrated=Settings::load(file);
         check(migrated.get("mainPrevChannel")==Chord{'J',alt});
         check(migrated.get("gridPrevProgram")==disabledChord);
+        file.deleteFile();
+    }
+    // TEST8 version-2 preferences retain their stable IDs, custom keys and disabled commands.
+    {
+        Settings prior;
+        check(prior.change(indexOf("gridPrevProgram"),{'H',alt}).isEmpty());
+        check(prior.change(indexOf("gridNextBank"),disabledChord).isEmpty());
+        check(prior.save(file));
+        auto restored=Settings::load(file);
+        for(int scope:{mainScope,gridScope}) {
+            check(restored.translate(toKey({'H',alt}),scope,output)&&fromKey(output)==Chord{K::upKey,ctrl|alt});
+            check(!restored.translate(toKey({K::upKey,ctrl|alt}),scope,output));
+            check(!restored.translate(toKey({K::downKey,alt|shift}),scope,output));
+        }
         file.deleteFile();
     }
     loaded.reset();check(loaded.get("theme")==Chord{'K',ctrl|alt});

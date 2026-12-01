@@ -1,6 +1,6 @@
-# LSFX 0.99.6 TEST8
+# LSFX 0.99.6 TEST9
 
-TEST8: Shared mixer shortcuts in Main and Alt+L; dedicated program and bank shortcuts in Alt+L. Includes the TEST7.1 regression test correction. No DSP changes.
+TEST9: All quick mixer, program and bank shortcuts shared in Main and Alt+L. Includes the TEST7.1 regression test correction. No DSP changes.
 
 30 November 2026 · Windows x64 VST3 · Lo-lo
 
@@ -114,11 +114,11 @@ Experimental Mirage import: raw 440 KiB images (IMG, EDM and supported raw alias
 
 Experimental SYS-772 v2 1.44 MB first-floppy import via Alt+O. PCM16 at original sample rates, Patch/Partial/Sample mapping, velocity zones, static pan and tuning, sustain loops and approximate TVA envelopes. Stereo sides remain separate panned mono zones. Only complete patches are imported; patches referencing unavailable companion-floppy data are reported and omitted at their original program addresses. Multi-disk assembly, CD-ROM, release-loop transitions, dynamic filters, modulation and exact velocity crossfades are not implemented. Existing imports and Program focus remain unchanged.
 
-## TEST8 – Shared mixer shortcuts
+## TEST9 – Shared mixer and bank/program shortcuts
 
 - Both Main and Alt+L: Ctrl+Up/Down selects the previous/next MIDI channel. M toggles mute, S toggles solo; + and - adjust master output (including keypad). Focus remains on the current control.
-- Alt+L Parameters: Ctrl+Alt+Up/Down selects the previous/next populated program in the current bank. Alt+Shift+Up/Down selects the previous/next populated bank, retaining the current program number if mapped or selecting the first populated program otherwise. Boundaries are silent. Tab and Shift+Tab traverse parameter grid, value, Bank, Program, Edit Shortcuts and Close. The title and entry announcement include channel, bank, program and instrument name. The main view also places Bank and Program directly before Edit Shortcuts.
+- Both Main and Alt+L: Ctrl+Alt+Up/Down selects the previous/next populated program in the current bank. Alt+Shift+Up/Down selects the previous/next populated bank, retaining the current program number if mapped or selecting the first populated program otherwise. Boundaries are silent and focus stays put. In Alt+L, Tab and Shift+Tab traverse parameter grid, value, Bank, Program, Edit Shortcuts and Close. The title and entry announcement include channel, bank, program and instrument name. The main view also places Bank and Program directly before Edit Shortcuts.
 - Both views: Ctrl+Shift+Up/Down adjusts the current channel output gain (Alt+U, dB), and Ctrl+Left/Right sends MIDI pan CC10 (0–127, centre 64 unless the SFZ defines another default). The existing Step multiplies 0.1 dB or one CC unit. The selected MIDI channel, not the focused fader, is the target. SFZ response to CC10 depends on the instrument's MIDI implementation.
 - Mute and solo preserve gains, persist with the plug-in state and presets, and allow several solo channels; mute takes priority. Silenced channels stop active voices and ignore new note-ons. Previously held notes need to be retriggered after unmuting; shared effect tails can decay naturally. Initialize clears both masks.
-- All 14 quick commands can be reassigned in Edit Shortcuts. The 10 mixer shortcuts share their assignments across Main and Alt+L; the four program/bank shortcuts are Alt+L only. Alt+T remains independent. Legacy saved program defaults migrate automatically; conflicting custom assignments are resolved by disabling only the losing assignment. In Keyboard mode, Shift+M and Shift+S select the original positions when M/S are assigned to mute/solo (the same applies to other customized bare letters). In Standard mode, M/S take precedence over forward letter search; Shift+M/S still searches backwards.
+- All 14 quick commands can be reassigned in Edit Shortcuts. All 14 shortcuts share their assignments across Main and Alt+L, including the four program/bank shortcuts. Existing shortcut IDs and saved assignments are preserved. Alt+T remains independent. Legacy saved program defaults migrate automatically; conflicting custom assignments are resolved by disabling only the losing assignment. In Keyboard mode, Shift+M and Shift+S select the original positions when M/S are assigned to mute/solo (the same applies to other customized bare letters). In Standard mode, M/S take precedence over forward letter search; Shift+M/S still searches backwards.
 - Backspace resets labelled SFZ controllers to their reported initial values where available (standard MIDI fallback otherwise), SF2 CCs and generator offsets, and existing mixer parameters. It works in both Standard and Keyboard modes.
