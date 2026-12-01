@@ -95,10 +95,13 @@ if(LSFX_EXPERIMENTAL_SF2_MULTIGROUP)
     target_compile_definitions(LSFXHybridSmoke PRIVATE LSFX_EXPERIMENTAL_SF2_MULTIGROUP=1)
 endif()
 add_executable(LSFXChannelCompressorTest Tests/ChannelCompressorTest.cpp)
+add_executable(LSFXChannelEQTest Tests/ChannelEQTest.cpp)
 if(MSVC)
     target_compile_options(LSFXChannelCompressorTest PRIVATE /UNDEBUG)
+    target_compile_options(LSFXChannelEQTest PRIVATE /UNDEBUG)
 else()
     target_compile_options(LSFXChannelCompressorTest PRIVATE -UNDEBUG)
+    target_compile_options(LSFXChannelEQTest PRIVATE -UNDEBUG)
 endif()
 
 # TEST27: validate the SF2 writer without the DAW or JUCE.

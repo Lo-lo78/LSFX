@@ -84,6 +84,9 @@ void testAllSf2Outputs(const juce::File& source) {
 void testNoteRouting(const juce::File& source) {
     Processor p;p.prepareToPlay(48000,256);p.loadFile(source);waitReady(p);
     setChoice(p.effectsParameter(),0);setChoice(p.midiFXParameter(),0);
+    // Exercise channel EQ with two independently routed notes on the same
+    // channel. The filter histories must not bleed into another output.
+    auto& eq=p.eqParameter(9,lsfx::eqLowGain);eq.setValueNotifyingHost(eq.convertTo0to1(-6.f));
     p.setNote(pack(128,0),36,{1,0,0,0});
     p.setNote(pack(128,0),38,{2,0,0,0});
     juce::MidiBuffer midi;
@@ -150,6 +153,101 @@ void testChannelCompression(const juce::File& source,bool sfz) {
     restored.initializeInstance();waitReady(restored,false);
     require(restored.compressorValue(0,lsfx::compMix)==0,"initialize resets compressor");
     std::cout<<"PASS: "<<(sfz?"SFZ":"SF2 experimental")<<" channel compressor, routing move, independence, state\n";
+}
+// Two independent channels on separate buses, with a bell at the actual
+// test tone frequency. Route moves, preset state, bypass and initialize.
+void testChannelEQ(const juce::File& source,bool sfz) {
+    Processor p;p.prepareToPlay(44100,256);p.loadFile(source);waitReady(p);
+    if(sfz){require(p.importSFZ(source,pack(0,3),1).wasOk(),"second SFZ for EQ");waitReady(p);}
+    setChoice(p.effectsParameter(),0);setChoice(p.midiFXParameter(),0);
+    setChoice(p.routeParameter(0),1);setChoice(p.routeParameter(1),2);
+    auto setEq=[](Processor& proc,int ch,int index,float v){auto& par=proc.eqParameter(ch,index);par.setValueNotifyingHost(par.convertTo0to1(v));};
+    const float freq=sfz?440.f:345.f;
+    setEq(p,0,lsfx::eqLowFreq,freq);setEq(p,0,lsfx::eqLowType,1);setEq(p,0,lsfx::eqLowQ,1);
+    juce::MidiBuffer midi;midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(100)),0);midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);
+    render(p,midi,24);const auto dry=render(p,midi,8);
+    require(dry[1]>1e-5f&&dry[2]>1e-5f,"two channels for EQ");
+    setEq(p,0,lsfx::eqLowGain,-18);
+    render(p,midi,16);const auto wet=render(p,midi,8);
+    require(wet[1]<dry[1]*.35f&&wet[1]>1e-7f,"bell EQ applied before output routing");
+    require(wet[2]>dry[2]*.94f&&wet[2]<dry[2]*1.06f,"EQ leaves other channel unaffected");
+    require(wet[0]<1e-5f,"EQ no main leakage");
+    setEq(p,0,lsfx::eqBypass,1);render(p,midi,8);const auto bypass=render(p,midi,8);
+    require(bypass[1]>dry[1]*.94f&&bypass[1]<dry[1]*1.06f,"EQ bypass retains dry sound");
+    setEq(p,0,lsfx::eqBypass,0);setChoice(p.routeParameter(1),3);setChoice(p.routeParameter(0),2);
+    render(p,midi,8);const auto moved=render(p,midi,8);
+    require(moved[1]<1e-5f&&moved[0]<1e-5f,"EQ follows new output without duplicate");
+    require(moved[2]>wet[1]*.85f&&moved[2]<wet[1]*1.15f,"EQ retained after routing move");
+    juce::MemoryBlock state;p.getStateInformation(state);
+    Processor restored;restored.prepareToPlay(44100,256);restored.setStateInformation(state.getData(),int(state.getSize()));waitReady(restored);
+    require(std::abs(restored.eqValue(0,lsfx::eqLowGain)+18)<.01f&&restored.eqValue(0,lsfx::eqLowType)==1&&restored.eqValue(1,lsfx::eqLowGain)==0,"EQ state persisted independently");
+    restored.initializeInstance();waitReady(restored,false);require(restored.eqValue(0,lsfx::eqLowGain)==0&&restored.eqValue(0,lsfx::eqLowType)==0,"initialize resets EQ");
+    std::cout<<"PASS: "<<(sfz?"SFZ":"SF2")<<" channel EQ, independence, routing, bypass and state\n";
+}
+// Verify actual native SF2 reverb return gain and the extended state range.
+void testExtendedReverb(const juce::File& sf2) {
+    auto setFx=[](Processor& p,int index,float value) {
+        auto& param=p.fxParameter(index);
+        param.setValueNotifyingHost(param.convertTo0to1(value));
+    };
+    auto readLevel=[](Processor& p) {
+        auto& param=p.fxParameter(rvLevel);
+        return juce::roundToInt(param.convertFrom0to1(param.getValue()));
+    };
+    auto tailEnergy=[&](int level) {
+        Processor p;p.prepareToPlay(44100,256);p.loadFile(sf2);waitReady(p);
+        require(readLevel(p)==70,"original reverb default");
+        setChoice(p.midiFXParameter(),0);setChoice(p.effectsParameter(),1);
+        setFx(p,rvType,4);setFx(p,rvTime,100);setFx(p,rvLevel,float(level));
+        auto& gain=p.gainParameter();gain.setValueNotifyingHost(gain.convertTo0to1(-24.0f));
+        require(readLevel(p)==level,"extended reverb host parameter");
+        juce::AudioBuffer<float> audio(p.getTotalNumOutputChannels(),256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1,91,127),0);
+        midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(80)),0);
+        for(int i=0;i<100;++i) {p.processBlock(audio,midi);midi.clear();}
+        midi.addEvent(juce::MidiMessage::noteOff(1,60),0);
+        double energy=0;
+        for(int i=0;i<100;++i) {
+            p.processBlock(audio,midi);midi.clear();
+            for(int ch=0;ch<2;++ch) for(int n=0;n<256;++n) {
+                const float v=audio.getSample(ch,n);
+                require(std::isfinite(v),"nonfinite extended reverb");
+                if(i>=30) energy+=double(v)*v;
+            }
+        }
+        if(level==1000) {
+            juce::MemoryBlock state;p.getStateInformation(state);
+            Processor restored;restored.prepareToPlay(44100,256);
+            restored.setStateInformation(state.getData(),int(state.getSize()));waitReady(restored);
+            require(readLevel(restored)==1000,"extended reverb state round trip");
+        }
+        return energy;
+    };
+    const double normal=tailEnergy(100), extended=tailEnergy(1000);
+    // The dry voice has ended. The only difference is the reverb return;
+    // use a broad tolerance for residual release and engine block alignment.
+    require(normal>1e-14&&extended>normal*25&&extended<normal*225,"SF2 extended wet return gain");
+    // JUCE 8.0.12's wet coefficient is linear and independent of feedback.
+    // Verify that the SFZ reverb backend really produces an extended wet tail.
+    auto sfzTail=[](int level) {
+        juce::Reverb reverb;reverb.setSampleRate(44100);
+        juce::Reverb::Parameters params;params.roomSize=.76f;params.damping=.3f;
+        params.width=.8f;params.wetLevel=float(level)*.0035f;params.dryLevel=.5f;
+        reverb.setParameters(params);
+        std::array<float,256> l{},r{};
+        for(int i=0;i<10;++i) reverb.processStereo(l.data(),r.data(),256);
+        l[0]=r[0]=.01f;reverb.processStereo(l.data(),r.data(),256);
+        double energy=0;
+        for(int i=0;i<100;++i) {
+            l.fill(0);r.fill(0);reverb.processStereo(l.data(),r.data(),256);
+            for(int n=0;n<256;++n) energy+=double(l[n])*l[n]+double(r[n])*r[n];
+        }
+        return energy;
+    };
+    const double sfzNormal=sfzTail(100),sfzExtended=sfzTail(1000);
+    require(sfzNormal>0&&std::abs(sfzExtended/sfzNormal-100)<.1,"SFZ extended wet return gain");
+    std::cout<<"PASS: extended reverb return, original default and saved state\n";
 }
 // Quick mixer controls are independent of gain and survive state round trips.
 void testQuickMixer(const juce::File& sf2,const juce::File& sfz) {
@@ -490,7 +588,8 @@ int main(int argc,char** argv) {
         testInstrumentEditor(one);
         testMidiReset(sf2,one);
         testQuickMixer(sf2,one);
-        testChannelCompression(one,true);testLastSfzOutput(one);
-        if constexpr(sf2MultiOutput) {testChannelCompression(sf2,false);testAllSf2Outputs(sf2);testNoteRouting(sf2);}
+        testExtendedReverb(sf2);
+        testChannelCompression(one,true);testChannelEQ(one,true);testLastSfzOutput(one);
+        if constexpr(sf2MultiOutput) {testChannelCompression(sf2,false);testChannelEQ(sf2,false);testAllSf2Outputs(sf2);testNoteRouting(sf2);}
     } catch(const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }
