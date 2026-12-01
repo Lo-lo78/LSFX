@@ -1,3 +1,4 @@
+#include <limits>
 #include <JuceHeader.h>
 #include <fluidsynth.h>
 #include <sfizz.h>
@@ -1641,7 +1642,7 @@ public:
         setup(instrumentButton,"Instrument Editor",41); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",42);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST7: contextual mixer shortcuts, bank/program Tab stops, program-aware parameter title and MIDI/SFZ resets. Main: Ctrl+Up/Down channel; M mute, S solo, +/- master. Parameters: Ctrl+Up/Down program. Both: Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST8: shared mixer shortcuts in Main and Parameters: Ctrl+Up/Down channel, Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan, M mute, S solo, +/- master. Parameters: Ctrl+Alt+Up/Down program, Alt+Shift+Up/Down bank. In Keyboard, Shift+M/S selects the original parameter positions. Bank/program Tab stops, program-aware title and MIDI/SFZ resets unchanged. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -2241,10 +2242,21 @@ private:
         refresh(false);
         announce((master?juce::String("Master output gain"):juce::String("Channel ")+juce::String(selectedChannel()+1)+" output gain")+", "+juce::String(param.get(),1)+" dB");
     }
+    void refreshQuickLocation(bool force) {
+        const auto* row=gridOpen?selectedRow():nullptr;
+        const int previousRow=row?row->id:std::numeric_limits<int>::min();
+        refresh(force);
+        if(gridOpen&&previousRow!=std::numeric_limits<int>::min()) {
+            for(size_t i=0;i<rows.size();++i) if(rows[i].id==previousRow) {
+                if(grid.getSelectedItemIndex()!=int(i)) selectGridRow(int(i),false);
+                break;
+            }
+        }
+    }
     void changeQuickChannel(int delta) {
         const int next=selectedChannel()+delta;
         if(cached.loading||proc.getView().loading||!juce::isPositiveAndBelow(next,channels)) return;
-        proc.setUiChannel(next);channel.setSelectedId(next+1,juce::dontSendNotification);shownCode=-1;refresh(true);
+        proc.setUiChannel(next);channel.setSelectedId(next+1,juce::dontSendNotification);shownCode=-1;refreshQuickLocation(true);
         announce(channelName(next)+", "+currentProgramName());
     }
     void changeQuickProgram(int delta) {
@@ -2253,8 +2265,14 @@ private:
         // Step among mapped programs in the current bank, not empty locations.
         for(int next=(address&127)+delta;next>=0&&next<lsfx::programCount;next+=delta) {
             if(!findPreset(cached.presets,pack(b,next))) continue;
-            proc.select(selectedChannel(),b,next);refresh(false);announce(currentProgramName());return;
+            proc.select(selectedChannel(),b,next);refreshQuickLocation(false);announce(currentProgramName());return;
         }
+    }
+    void changeQuickBank(int delta) {
+        if(cached.loading||proc.getView().loading) return;
+        const int next=lsfx::adjacentMappedBank(cached.presets,proc.current(selectedChannel()),delta);
+        if(next<0) return;
+        proc.select(selectedChannel(),next>>7,next&127);refreshQuickLocation(false);announce(currentProgramName());
     }
     void changeQuickPan(int delta) {
         if(!currentProgramReady()||proc.getView().loading) return;
@@ -2281,7 +2299,14 @@ private:
         if(panelMode==Panel::none&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive()))return false;
         auto k=input;
         const int scope=panelMode==Panel::none?(gridOpen?lsfx::shortcuts::gridScope:lsfx::shortcuts::mainScope):panelMode==Panel::notes?4:panelMode==Panel::browser?8:panelMode==Panel::about?16:panelMode==Panel::exportProgress?32:0;
-        if(scope&&!shortcuts.translate(input,scope,k))return true;
+        const bool translated=!scope||shortcuts.translate(input,scope,k);
+        if(!translated) {
+            const auto original=lsfx::shortcuts::fromKey(input);
+            // Restore grid typing when a bare mixer shortcut is reassigned
+            // or disabled, without executing its original command.
+            if(!gridOpen||panelMode!=Panel::none||original.mods!=0
+               || !((original.code>='A'&&original.code<='Z')||original.code=='+'||original.code=='-')) return true;
+        }
         const auto code=k.getKeyCode(); const auto mods=k.getModifiers();
         const auto ch=juce::CharacterFunctions::toLowerCase(((code>='A'&&code<='Z')||(code>='a'&&code<='z'))?static_cast<juce::juce_wchar>(code):k.getTextCharacter()!=0?k.getTextCharacter():static_cast<juce::juce_wchar>(code));
         const bool alt=mods.isAltDown(), ctrl=mods.isCtrlDown()||mods.isCommandDown();
@@ -2312,12 +2337,15 @@ private:
         const auto quick=lsfx::shortcuts::fromKey(k);
         if(ctrl&&!alt&&vertical) {
             if(mods.isShiftDown()) adjustQuickGain(false,direction);
-            else if(gridOpen) changeQuickProgram(-direction);
             else changeQuickChannel(-direction);
             return true;
         }
         if(ctrl&&!alt&&!mods.isShiftDown()&&horizontal) {changeQuickPan(direction);return true;}
-        if(!gridOpen&&quick.mods==0) {
+        if(gridOpen&&alt&&vertical) {
+            if(ctrl&&!mods.isShiftDown()) {changeQuickProgram(-direction);return true;}
+            if(!ctrl&&mods.isShiftDown()) {changeQuickBank(-direction);return true;}
+        }
+        if(translated&&quick.mods==0) {
             if(quick.code=='+'||quick.code=='-') {adjustQuickGain(true,quick.code=='+'?1:-1);return true;}
             if(quick.code=='M'||quick.code=='S') {
                 const int current=selectedChannel();const bool mute=quick.code=='M';
@@ -2352,6 +2380,17 @@ private:
         if(gridOpen&&(origin==&grid||origin==&value)&&!alt&&!ctrl&&!mods.isShiftDown()&&code==juce::KeyPress::backspaceKey) {search.reset();resetSelected(*origin);return true;}
         if(gridOpen&&ctrl&&alt&&!mods.isShiftDown()&&ch=='k') {
             generalKeyboard=!generalKeyboard;setKeyboardTheme("general",generalKeyboard);updateGridHint();search.reset();focus(grid);speak(grid,generalKeyboard?"Keyboard":"Standard");return true;
+        }
+        if(gridOpen&&generalKeyboard&&(origin==&grid||origin==&value)) {
+            // Preserve all 36 Keyboard positions when a shared plain-letter
+            // shortcut takes precedence (M/S by default).
+            if(!alt&&!ctrl&&mods.isShiftDown()&&quick.code>='A'&&quick.code<='Z'
+                &&shortcuts.assigned({quick.code,0},lsfx::shortcuts::gridScope)>=0) {
+                const int offset=lsfx::parameterKeyboard::keyOffset(code);
+                const int current=grid.getSelectedItemIndex(), count=int(rows.size());
+                const int target=lsfx::parameterKeyboard::keyTarget(current,offset,count);
+                if(target>=0&&target!=current){focus(grid);selectGridRow(target,true);}return true;
+            }
         }
         if(gridOpen&&generalKeyboard&&(origin==&grid||origin==&value)&&!mods.isShiftDown()) {
             using namespace lsfx::parameterKeyboard;

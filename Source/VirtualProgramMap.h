@@ -13,6 +13,21 @@ constexpr int address(int bank,int program) noexcept {return bank*programCount+p
 constexpr bool validAddress(int bank,int program) noexcept {
     return bank>=0&&bank<=maxBank&&program>=0&&program<programCount;
 }
+// Quick bank navigation skips empty banks. Retain the current program number
+// when mapped in the destination bank; otherwise choose its first program.
+template<class Presets> int adjacentMappedBank(const Presets& presets,int current,int delta) {
+    if(delta!=1&&delta!=-1) return -1;
+    const int bank=current/programCount, program=current%programCount;
+    int nextBank=-1, firstProgram=programCount; bool sameProgram=false;
+    for(const auto& p:presets) {
+        if((delta>0&&p.bank<=bank)||(delta<0&&p.bank>=bank)) continue;
+        if(nextBank<0||(delta>0?p.bank<nextBank:p.bank>nextBank)) {
+            nextBank=p.bank;firstProgram=programCount;sameProgram=false;
+        }
+        if(p.bank==nextBank) {firstProgram=std::min(firstProgram,p.program);sameProgram=sameProgram||p.program==program;}
+    }
+    return nextBank<0?-1:address(nextBank,sameProgram?program:firstProgram);
+}
 // Alt+O SFZ batch allocation uses the standard SF2-compatible address space.
 constexpr int openMapCapacity=(percussionBank+1)*programCount;
 template<class Occupied> std::vector<int> freeOpenAddresses(size_t requested,Occupied occupied) {

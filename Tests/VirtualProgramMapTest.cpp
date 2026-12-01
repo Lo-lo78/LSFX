@@ -12,6 +12,17 @@ int main() {
     auto last=freeOpenAddresses(3,[](int i){return i<openMapCapacity-1;});assert(last.size()==1&&last.front()==address(128,127));
     assert(freeOpenAddresses(1,[](int){return true;}).empty());
     assert(freeOpenAddresses(openMapCapacity+1,[](int){return false;}).size()==16512);
+    // Quick bank navigation handles gaps, matching programs, extended banks,
+    // unsorted input and silent boundaries without stepping into empty banks.
+    std::vector<P> quick{{128,7,0,0,"D"},{4,20,0,0,"C"},{0,3,0,0,"A"},{4,3,0,0,"B"},{500,9,0,0,"E"}};
+    assert(adjacentMappedBank(quick,address(0,3),1)==address(4,3));
+    assert(adjacentMappedBank(quick,address(0,8),1)==address(4,3));
+    assert(adjacentMappedBank(quick,address(4,20),1)==address(128,7));
+    assert(adjacentMappedBank(quick,address(128,7),-1)==address(4,3));
+    assert(adjacentMappedBank(quick,address(128,7),1)==address(500,9));
+    assert(adjacentMappedBank(quick,address(0,3),-1)==-1);
+    assert(adjacentMappedBank(quick,address(500,9),1)==-1);
+    assert(adjacentMappedBank(std::vector<P>{},address(0,0),1)==-1);
     std::map<int,P> map;
     std::vector<P> a{{0,0,0,0,"A"},{0,3,0,3,"A"},{128,0,128,0,"A"}};
     std::vector<P> b{{4,10,4,10,"B"},{4,20,4,20,"B"}};

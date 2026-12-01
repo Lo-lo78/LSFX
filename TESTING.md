@@ -413,3 +413,9 @@ TEST6: build standalone Tests/RolandS7xxSmoke.cpp with C++17 and run with user-s
 ## 0.99.6 TEST7.1
 
 The TEST7 Windows VST3 compiled successfully; the quick mixer state assertion incorrectly expected only channel 2 to be silent while channels 1 and 2 were soloed and channel 2 muted. The expected 16-channel mask is 0xfffe. The test now separately verifies restored flags, the full silence mask, and the mute-only mask after clearing solo. Windows CI rerun pending.
+
+
+## 0.99.6 TEST8 – Shared mixer shortcuts
+
+- CI: `LSFXShortcutSettingsTest` now checks 80 commands, shared Main/Alt+L assignments, independent Alt+T and grid-only bank/program scopes, legacy XML migration, preserved custom and disabled assignments, conflicts and round trips. `LSFXVirtualProgramMapTest` covers mapped bank navigation with gaps, extended banks, matching program selection and silent boundaries.
+- REAPER / NVDA: in both Main and Alt+L, Ctrl+Up/Down selects MIDI channel, Ctrl+Shift+Up/Down changes its output gain, Ctrl+Left/Right changes CC10, M/S toggle mute/solo, +/- change master. Focus must remain on the same control and Alt+L title must follow the selected channel and program. Verify same parameter is retained when available across SF2/SFZ. Ctrl+Alt+Up/Down selects mapped programs only in Alt+L; Alt+Shift+Up/Down selects mapped banks only in Alt+L. Confirm empty slots remain accessible from Bank/Program Tab stops. Test all six Tab stops and both themes, Shift+M/S for Keyboard positions, Standard reverse search, and remapping/disabling M/S. Verify Alt+T remains unchanged. Prior TEST7 key layout above is historical and superseded.
