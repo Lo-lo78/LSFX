@@ -285,3 +285,6 @@ Per-program native format, version 5 archive with working address, independent s
 ## TEST52 — Recoverable SFZ sample errors
 
 Partial source conversion and editable import skip only typed external sample failures, preserving playable regions and program addresses; accessible copyable diagnostics, no source modification.
+
+## 0.99.6 TEST4
+Experimental Roland S-50/S-550 raw floppy import via separate reader and legacy dispatch. Existing Akai and GIG decoders retained.

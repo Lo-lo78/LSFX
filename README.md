@@ -99,3 +99,6 @@ Alt+O accepts raw DD/HD `.akai` / `.img` images and normal-compression TD0 image
 
 ### 0.99.6 TEST3.1 — Akai image extensions
 Raw Akai floppy images also accept .ima, .dsk, .raw, .flp, .fdd, .disk, .bin, .dd and .hd. These are filename aliases only: the existing decoder validates supported DD/HD layouts or normal TD0. ISO, HFE, IMD, compressed archives and other containers are not supported.
+
+## 0.99.6 TEST4 — Roland S-50 / S-550
+Alt+O accepts raw 720 KiB Roland .out and other previously accepted raw image extensions. The reader distinguishes Roland and Akai by the header, imports patches, 12-bit PCM at 15/30 kHz, tone key maps, velocity switching, tuning and loop positions. Sub tones use their stored waveform coordinates. Eight-stage TVA, velocity mix/crossfade, one-shot and alternating loops are approximated; original TVF/LFO/output assignments are not reproduced. S-770, Roland TD0/HFE and other geometries are not supported. Extract ZIPs before import.

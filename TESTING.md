@@ -391,3 +391,6 @@ TEST2.1: run LSFXAkaiImportSmoke on the seven S1000 Lo-Fi Drums raw .akai images
 Run `LSFXAkaiImportSmoke --self-test build/akai-fixtures`. The generated fixtures check signed PCM12 expansion, predictive decompression against known PCM values, original key/velocity ranges, root, constant pitch and release, DD/HD raw and TD0 geometry, sample-only banks and rejection of truncated images. This self-test is also run by the Windows workflow. No library audio is included.
 
 Local C++ smoke verification on the supplied library images (deduplicated by SHA-256): 111 of 113 S900/S950 images imported (501 programs); 23 of those images contain programs with missing sample references. `PSL9001_1.AKAI` fails because ORCH BRASS has no available zones; `SL5002.AKAI` is 803840 bytes instead of 819200 and is rejected. All seven S1000 Lo-Fi Drums images imported (249 programs); ROLTR707.TD0 still imports 15 samples and 15 zones. These tests establish parser/model import, not audio playback fidelity. Compressed S900 samples were verified with synthetic data; the provided factory libraries contain uncompressed samples. Windows VST3 compilation and REAPER playback remain to be verified.
+
+### TEST4 Roland
+Standalone reader validated on 501_1.OUT (3 patches), 501_2.OUT (8), 502_2.OUT (3), 5501_1.OUT (16). Full Windows build and audio validation pending.
