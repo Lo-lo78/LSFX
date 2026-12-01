@@ -46,6 +46,11 @@ jobs:
         run: |
           cmake --build build --config Release --target LSFXAkaiImportSmoke LSFXGigImportSmoke LSFXParameterKeyboardTest LSFXShortcutSettingsTest LSFXFluidSmoke LSFXFluidNoteRoutingSmoke LSFXNoteRouteGroupsTest LSFXGridNavigationTest LSFXFluidMapSmoke LSFXVirtualProgramMapTest LSFXChannelCompressorTest LSFXSoundFontExportTest LSFXSfzSoundFontExportTest LSFXInstrumentProjectTest LSFXInstrumentLargeSampleTest LSFXFluidEditorBankTest --parallel 2 2>&1 | Tee-Object -FilePath logs/fluid-smoke-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test native Akai S900 import
+        shell: pwsh
+        run: |
+          & ./build/Release/LSFXAkaiImportSmoke.exe --self-test build/akai-fixtures 2>&1 | Tee-Object -FilePath logs/akai-import-test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test keyboard navigation
         shell: pwsh
         run: |

@@ -43,3 +43,7 @@ TEST31.3 generates an equivalent native CMake installer from the reviewed note-r
 ## GIG EWAV16 format reference (0.99.6 TEST1.2)
 
 The native EWAV16 decoder uses the frame format and predictor described by the open-source libgig `gig.cpp` (Christian Schoenebeck, GPL-2.0-or-later), https://github.com/svn2github/linuxsampler/blob/master/linuxsampler/trunk/libgig/libgig/src/gig.cpp . No libgig binary dependency is added. LSFX remains AGPL-3.0-or-later.
+
+## Akai S900/S950 format reference (0.99.6 TEST3)
+
+The read-only native parser uses the documented S900 filesystem, sample header, packed PCM and predictive compression format described by Klaus Michael Indlekofer in [akaiutil](https://github.com/Midi-In/akaiutil), `akaiutil_file.h` and `akaiutil_file.c` (GPL-2.0-or-later). No external binary is used; LSFX remains AGPL-3.0-or-later.

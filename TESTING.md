@@ -385,3 +385,9 @@ Reopen the original GIG. Verify both programs, short and long notes, note-off ta
 Run `LSFXAkaiImportSmoke path/to/ROLTR707.TD0`. Expected: bank 0, program 0, ROLAND TR707, 15 samples and 15 zones, MIDI keys 47–58 and 60–62. Repeat with an extracted raw 1.6 MB image. Check playback and export in REAPER. No private library audio is included in this repository.
 
 TEST2.1: run LSFXAkaiImportSmoke on the seven S1000 Lo-Fi Drums raw .akai images. Expected program counts in filename order: bassd-1 53, bassd-2 6, hihats 64, snare-1 1, snare-2 57, toms-1 5, toms-2 63. Native programs remain unchanged; sample-only banks have generated programs. No sample audio is distributed here.
+
+## 0.99.6 TEST3 — S900/S950 regression
+
+Run `LSFXAkaiImportSmoke --self-test build/akai-fixtures`. The generated fixtures check signed PCM12 expansion, predictive decompression against known PCM values, original key/velocity ranges, root, constant pitch and release, DD/HD raw and TD0 geometry, sample-only banks and rejection of truncated images. This self-test is also run by the Windows workflow. No library audio is included.
+
+Local C++ smoke verification on the supplied library images (deduplicated by SHA-256): 111 of 113 S900/S950 images imported (501 programs); 23 of those images contain programs with missing sample references. `PSL9001_1.AKAI` fails because ORCH BRASS has no available zones; `SL5002.AKAI` is 803840 bytes instead of 819200 and is rejected. All seven S1000 Lo-Fi Drums images imported (249 programs); ROLTR707.TD0 still imports 15 samples and 15 zones. These tests establish parser/model import, not audio playback fidelity. Compressed S900 samples were verified with synthetic data; the provided factory libraries contain uncompressed samples. Windows VST3 compilation and REAPER playback remain to be verified.
