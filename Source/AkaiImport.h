@@ -58,7 +58,7 @@ public:
     SourceImport one(Address a){return convert(programs.at(a));}
     LibraryImport all(){Library p;std::set<std::string> w;for(auto x:programs){auto r=convert(x.second);w.insert(r.warnings.begin(),r.warnings.end());p.emplace(x.first,std::move(r.project));}return finishLibraryImport(std::move(p),std::move(w));}
 };
-inline bool isAkaiPath(const Path& p){auto x=sfzexport::lower(p.extension().u8string());return x==".td0"||x==".img"||x==".akai";}
+inline bool isAkaiPath(const Path& p){auto x=sfzexport::lower(p.extension().u8string());return x==".td0"||x==".img"||x==".akai"||x==".ima"||x==".dsk"||x==".raw"||x==".flp"||x==".fdd"||x==".disk"||x==".bin"||x==".dd"||x==".hd";}
 inline LibraryImport importLegacyLibrary(const Path& p){return isAkaiPath(p)?AkaiReader(p).all():importGigLibrary(p);}
 inline std::map<Address,std::string> legacyCatalog(const Path& p){return isAkaiPath(p)?AkaiReader(p).catalog():GigReader(p).catalog();}
 }

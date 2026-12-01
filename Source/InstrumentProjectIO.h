@@ -35,7 +35,7 @@ inline Sample importSample(juce::AudioFormatManager& formats,const juce::File& f
     if(externalSFZ){reader.reset(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(b->data(),b->size(),false)));if(!reader||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0||reader->sampleRate<400||reader->sampleRate>384000)throw sfzexport::SampleUnavailable("Cannot decode SFZ sample or unsupported audio format");require(reader->lengthInSamples<=((std::numeric_limits<int>::max)()-64),"SFZ sample exceeds supported frame limit");}else reader=readerFor(formats,*b);return {ss(f.getFileName()),ext,b,fingerprint(*b),inferRoot(*reader,f.getFileNameWithoutExtension()),int(reader->lengthInSamples)};
 }
 inline SourceImport importLoadedSource(const juce::File& file,int bank,int program) {
-    if(file.hasFileExtension("td0;img;akai"))return AkaiReader(pathOf(file)).one({bank,program});
+    if(file.hasFileExtension("td0;img;akai;ima;dsk;raw;flp;fdd;disk;bin;dd;hd"))return AkaiReader(pathOf(file)).one({bank,program});
     if(file.hasFileExtension("gig"))return GigReader(pathOf(file)).one({bank,program});
     if(file.hasFileExtension("sf2"))return importSF2Program(pathOf(file),bank,program);
     require(file.hasFileExtension("sfz"),"Unsupported instrument source");
@@ -45,7 +45,7 @@ inline SourceImport importLoadedSource(const juce::File& file,int bank,int progr
         return a;});
 }
 inline LibraryImport importSourceLibrary(const juce::File& file){
-    if(file.hasFileExtension("gig;td0;img;akai"))return importLegacyLibrary(pathOf(file));
+    if(file.hasFileExtension("gig;td0;img;akai;ima;dsk;raw;flp;fdd;disk;bin;dd;hd"))return importLegacyLibrary(pathOf(file));
     if(file.hasFileExtension("sf2"))return importSF2Library(pathOf(file));
     auto imported=importLoadedSource(file,0,0);Library programs;programs.emplace(Address{0,0},std::move(imported.project));return finishLibraryImport(std::move(programs),std::move(imported.warnings));
 }
