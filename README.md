@@ -1,4 +1,4 @@
-# LSFX 0.99.6 TEST2
+# LSFX 0.99.6 TEST7
 
 30 November 2026 · Windows x64 VST3 · Lo-lo
 
@@ -111,3 +111,12 @@ Experimental Mirage import: raw 440 KiB images (IMG, EDM and supported raw alias
 ## TEST6 – Roland S-770
 
 Experimental SYS-772 v2 1.44 MB first-floppy import via Alt+O. PCM16 at original sample rates, Patch/Partial/Sample mapping, velocity zones, static pan and tuning, sustain loops and approximate TVA envelopes. Stereo sides remain separate panned mono zones. Only complete patches are imported; patches referencing unavailable companion-floppy data are reported and omitted at their original program addresses. Multi-disk assembly, CD-ROM, release-loop transitions, dynamic filters, modulation and exact velocity crossfades are not implemented. Existing imports and Program focus remain unchanged.
+
+## TEST7 – Contextual mixer shortcuts
+
+- Main view: Ctrl+Up/Down selects the previous/next MIDI channel. M toggles mute, S toggles solo; + and - adjust master output (including keypad). Focus remains on the current control.
+- Alt+L Parameters: Ctrl+Up/Down selects the previous/next populated program in the current bank, with silent boundaries. Tab and Shift+Tab traverse parameter grid, value, Bank, Program, Edit Shortcuts and Close. The title and entry announcement include channel, bank, program and instrument name. The main view also places Bank and Program directly before Edit Shortcuts.
+- Both views: Ctrl+Shift+Up/Down adjusts the current channel output gain (Alt+U, dB), and Ctrl+Left/Right sends MIDI pan CC10 (0–127, centre 64 unless the SFZ defines another default). The existing Step multiplies 0.1 dB or one CC unit. The selected MIDI channel, not the focused fader, is the target. SFZ response to CC10 depends on the instrument's MIDI implementation.
+- Mute and solo preserve gains, persist with the plug-in state and presets, and allow several solo channels; mute takes priority. Silenced channels stop active voices and ignore new note-ons. Previously held notes need to be retriggered after unmuting; shared effect tails can decay naturally. Initialize clears both masks.
+- All 12 new commands can be reassigned in Edit Shortcuts. Independent main/grid/Instrument Editor scopes prevent the same default chords from conflicting. Older customized shortcuts take precedence over a conflicting new default, which is disabled until reassigned.
+- Backspace resets labelled SFZ controllers to their reported initial values where available (standard MIDI fallback otherwise), SF2 CCs and generator offsets, and existing mixer parameters. It works in both Standard and Keyboard modes.

@@ -151,6 +151,30 @@ void testChannelCompression(const juce::File& source,bool sfz) {
     require(restored.compressorValue(0,lsfx::compMix)==0,"initialize resets compressor");
     std::cout<<"PASS: "<<(sfz?"SFZ":"SF2 experimental")<<" channel compressor, routing move, independence, state\n";
 }
+// Quick mixer controls are independent of gain and survive state round trips.
+void testQuickMixer(const juce::File& sf2,const juce::File& sfz) {
+    Processor p;p.prepareToPlay(44100,256);p.loadFile(sf2);waitReady(p);
+    require(p.importSFZ(sfz,pack(0,3),1).wasOk(),"SFZ mapped for quick mixer");waitReady(p);
+    setChoice(p.effectsParameter(),0);setChoice(p.midiFXParameter(),0);
+    setChoice(p.routeParameter(1),1);
+    juce::MidiBuffer midi;
+    auto play=[&]{midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(100)),0);midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);return render(p,midi,12);};
+    auto peak=play();require(peak[0]>1e-5f&&peak[1]>1e-5f,"both channels audible");
+    require(p.toggleMute(0),"mute enabled");peak=render(p,midi,12);
+    require(peak[0]<1e-5f,"mute silences sounding SF2");
+    p.allOff();render(p,midi,8);peak=play();require(peak[0]<1e-5f&&peak[1]>1e-5f,"muted SF2 rejects new notes");
+    require(!p.toggleMute(0)&&p.toggleSolo(0),"unmute and solo");p.allOff();render(p,midi,8);
+    peak=play();require(peak[0]>1e-5f&&peak[1]<1e-5f,"solo silences SFZ");
+    require(p.toggleSolo(1),"multiple solo channels");p.allOff();render(p,midi,8);
+    peak=play();require(peak[0]>1e-5f&&peak[1]>1e-5f,"both solo channels audible");
+    require(p.toggleMute(1),"mute takes priority over solo");p.allOff();render(p,midi,8);
+    peak=play();require(peak[0]>1e-5f&&peak[1]<1e-5f,"muted solo channel remains silent");
+    require(p.channelGainParameter(0).get()==0.0f&&p.channelGainParameter(1).get()==0.0f,"gain unchanged by mute and solo");
+    juce::MemoryBlock state;p.getStateInformation(state);Processor restored;restored.prepareToPlay(44100,256);restored.setStateInformation(state.getData(),int(state.getSize()));waitReady(restored);
+    require(restored.isSolo(0)&&restored.isSolo(1)&&restored.isMuted(1)&&restored.silentMask()==2u,"mute and solo persisted");
+    restored.initializeInstance();waitReady(restored,false);require(restored.silentMask()==0&&!restored.isSolo(0)&&!restored.isMuted(1),"initialize resets mute and solo");
+    std::cout<<"PASS: quick mixer mute, solo, independent gains and state\n";
+}
 void testMidiReset(const juce::File& sf2,const juce::File& sfz) {
     Processor p; p.prepareToPlay(44100,256);p.loadFile(sf2);waitReady(p);
     require(p.importSFZ(sfz,pack(0,3),1).wasOk(),"SFZ mapped before MIDI reset");waitReady(p);
@@ -461,6 +485,7 @@ int main(int argc,char** argv) {
         std::cout<<"PASS: persistent virtual map deletion, refilling, draft note state and MIDI learn\n";
         testInstrumentEditor(one);
         testMidiReset(sf2,one);
+        testQuickMixer(sf2,one);
         testChannelCompression(one,true);testLastSfzOutput(one);
         if constexpr(sf2MultiOutput) {testChannelCompression(sf2,false);testAllSf2Outputs(sf2);testNoteRouting(sf2);}
     } catch(const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

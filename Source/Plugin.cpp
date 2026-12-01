@@ -268,6 +268,7 @@ std::unique_ptr<SfzSlot> createSfz(const juce::String& path,double rate,std::vec
     return slot;
 }
 struct Engine {
+    unsigned silencedChannels=0; // audio-thread snapshot, one bit per MIDI channel
     fluid_settings_t* settings = nullptr;
     fluid_synth_t* synth = nullptr;
     std::vector<std::unique_ptr<lsfx::instrument::FluidProjectBank>> projectBanks;
@@ -442,6 +443,11 @@ public:
     int current(int ch) const { const auto cmd=commands[ch].load(); return cmd>=0 ? cmd : selected[ch].load(); }
     void select(int ch,int bank,int prog) { if (ch>=0 && ch<channels && bank>=0 && bank<=16383 && prog>=0 && prog<128) commands[ch].store(pack(bank,prog)); }
     void allOff() { panic.store(true); }
+    bool isMuted(int ch) const { return (muteMask.load() & (1u<<ch)) != 0; }
+    bool isSolo(int ch) const { return (soloMask.load() & (1u<<ch)) != 0; }
+    bool toggleMute(int ch) { return (muteMask.fetch_xor(1u<<ch)&(1u<<ch))==0; }
+    bool toggleSolo(int ch) { return (soloMask.fetch_xor(1u<<ch)&(1u<<ch))==0; }
+    unsigned silentMask() const { const auto solo=soloMask.load(); return (muteMask.load() | (solo ? ~solo : 0u)) & 0xffffu; }
     // This is a MIDI reset, not an instrument reload or a mixer reset.
     bool resetMidi() {
         std::lock_guard<std::mutex> lock(requestMutex);
@@ -460,6 +466,7 @@ public:
         panic.store(true);
         setCurrentPresetFile(juce::File{});
         setUiChannel(0);
+        muteMask.store(0); soloMask.store(0);
         load({},defaults(),emptyControls(),{},0,false,InstrumentGains{},-1,-1,lsfx::NoteAssignments{});
         for(auto* parameter:getParameters()) {
             if(parameter->getValue()!=parameter->getDefaultValue()) {
@@ -637,6 +644,13 @@ public:
         std::unique_lock<std::mutex> lock(engineMutex, std::try_to_lock);
         if (!lock.owns_lock()) { ++droppedBlocks; for(const auto m:midi) if(m.numBytes>0&&m.data[0]<0xf8) { panic.store(true); break; } midi.clear(); return; }
         if (clearing.load() || !engine || std::abs(engine->rate-hostRate.load())>0.01 || b.getNumChannels()<2) { activeVoices.store(0); sleeping.store(false); midi.clear(); return; }
+        const unsigned silenced=silentMask();
+        const unsigned newlySilenced=silenced & ~engine->silencedChannels;
+        engine->silencedChannels=silenced;
+        for(int ch=0;ch<channels;++ch) if(newlySilenced & (1u<<ch)) {
+            fluid_synth_all_sounds_off(engine->synth,ch);
+            if(auto* slot=engine->sfzActive[ch]) sfizz_all_sound_off(slot->synth);
+        }
         for(int ch=0;ch<channels;++ch) engine->channelGains[ch].setTargetValue(juce::Decibels::decibelsToGain(channelGain[ch]->get(),channelGainMin-1.0f));
         for(int ch=0;ch<channels;++ch) {
             lsfx::CompValues values{};
@@ -716,7 +730,7 @@ public:
                     for(size_t i=0;i<wetPtrs.size();++i) { wetPtrs[i]=engine->wet[i].data(); std::fill_n(wetPtrs[i],n,0.0f); }
                     if(engine->hasSF2&&fluid_synth_process(s,n,int(wetPtrs.size()),wetPtrs.data(),int(dryPtrs.size()),dryPtrs.data())!=FLUID_OK) { offset+=n; continue; }
                     if(engine->hasSF2) for(int ch=0;ch<channels;++ch) {
-                        if(engine->sfzActive[ch]) continue;
+                        if(engine->sfzActive[ch] || (silenced & (1u<<ch))) continue;
                         std::array<float*,sf2Groups> left{},right{};
                         std::array<int,sf2Groups> routes{};
                         int pairs=1;left[0]=dryPtrs[2*ch];right[0]=dryPtrs[2*ch+1];routes[0]=engine->routes[ch];
@@ -772,6 +786,7 @@ public:
                             const uint64_t address=static_cast<uint64_t>(selected[ch].load());
                             learnedNote.store((uint64_t(++noteEventSerial)<<32)|(address<<7)|uint64_t(a),std::memory_order_relaxed);
                         }
+                        if(v && (silenced & (1u<<ch))) break;
                         if(auto* z=engine->sfzActive[ch]) { if(v) sfizz_send_note_on(z->synth,0,a,v); else sfizz_send_note_off(z->synth,0,a,0); }
                         else if(const auto* preset=findPreset(engine->map,selected[ch].load());preset&&preset->sfzIndex<0) {
                             if(!v) fluid_synth_noteoff(s,ch,a);
@@ -832,6 +847,7 @@ public:
         juce::String path; Programs p; Controls c; MapEdits edits; int sfzCode=0; InstrumentGains savedGains; lsfx::NoteAssignments savedNotes; stateForSave(path,p,&c,&edits,&sfzCode,&savedGains,&savedNotes);
         juce::XmlElement x("LSoundFontState");
         x.setAttribute("uiChannel",uiChannel());
+        x.setAttribute("muteMask",int(muteMask.load())); x.setAttribute("soloMask",int(soloMask.load()));
         x.setAttribute("version",14); x.setAttribute("sfzCode",sfzCode); x.setAttribute("midiFX",midiFX->getIndex()); for(int i=0;i<fxCount;++i) x.setAttribute(fxSpecs[i].key,i==drumTrim?0:readFXValue(i)); x.setAttribute("sfzQuality",sfzQuality->getIndex()); x.setAttribute("quality",quality->getIndex()); x.setAttribute("effects",effects->getIndex()); x.setAttribute("file",path); x.setAttribute("gain",static_cast<double>(gain->get()));
         for(int i=0;i<channels;++i) { x.setAttribute("ch"+juce::String(i+1),p[i]); x.setAttribute(channelGainId(i),double(channelGain[i]->get())); x.setAttribute(routeId(i),channelRoute[i]->getIndex()); }
         for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::compCount;++i) x.setAttribute(compressorId(ch,i),double(compressorValue(ch,i)));
@@ -855,6 +871,7 @@ public:
             const auto f=relative.isNotEmpty()?presetRoot().getChildFile(relative):juce::File{};
             setCurrentPresetFile(f!=juce::File{}&&f.isAChildOf(presetRoot())&&f.hasFileExtension("lsfx")?f:juce::File{});
             setUiChannel(x->getIntAttribute("uiChannel",0));
+            muteMask.store(unsigned(x->getIntAttribute("muteMask",0))&0xffffu); soloMask.store(unsigned(x->getIntAttribute("soloMask",0))&0xffffu);
             auto p=defaults();
             for(int i=0;i<channels;++i) p[i]=juce::jlimit(0,pack(16383,127),x->getIntAttribute("ch"+juce::String(i+1),p[i]));
             midiFX->setValueNotifyingHost(midiFX->convertTo0to1(float(juce::jlimit(0,1,x->getIntAttribute("midiFX",1)))));
@@ -1085,6 +1102,7 @@ private:
                 else slot->instrumentGain.setTargetValue(target);
                 for(int i=0;i<n;++i) {const float v=g.getNextValue()*slot->instrumentGain.getNextValue();out[0][i]*=v;out[1][i]*=v;}
                 e.compressors[ch].process(out[0],out[1],n);
+                if(e.silencedChannels & (1u<<ch)) continue;
                 const int route=channelRoute[ch]->getIndex();
                 if(route==0) for(int i=0;i<n;++i) {e.sfzMainL[i]+=out[0][i];e.sfzMainR[i]+=out[1][i];}
                 else if(dest[route]>=0) {b.addFrom(dest[route],pos,out[0],n); b.addFrom(dest[route]+1,pos,out[1],n);}
@@ -1157,6 +1175,7 @@ private:
     std::array<std::atomic<int>,channels> selected{},commands{};
     std::array<std::atomic<int>,channels> sfzNeeded{},sfzRetry{};
     std::atomic<bool> extraSfzPending{false};
+    std::atomic<unsigned> muteMask{0}, soloMask{0};
     std::atomic<bool> panic{false}, clearing{false}, midiResetRequested{false};
     std::mutex engineMutex, requestMutex, viewMutex;
     InstrumentGains instrumentGains; // protected by engineMutex, already held during render
@@ -1555,7 +1574,7 @@ public:
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
         title.setText(sf2MultiOutput?"LSFX 0.99.6":"LSFX 0.99.6 SF2 stereo recovery",juce::dontSendNotification); title.setFont(juce::FontOptions(21.0f)); title.setAccessible(false); addAndMakeVisible(title);
         status.setText("No SoundFont loaded",juce::dontSendNotification); status.setTitle("Instrument status"); addAndMakeVisible(status);
-        setup(open,"Open SF2, SFZ, GIG, Akai, Roland or Mirage",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",37); setup(program,"Program",38); setup(level,"Master output gain",36);
+        setup(open,"Open SF2, SFZ, GIG, Akai, Roland or Mirage",1); setup(parameters,"Parameters",2); setup(channel,"MIDI channel",3); setup(bank,"Bank",43); setup(program,"Program",44); setup(level,"Master output gain",36);
         setup(grid,"Parameter grid",1); setup(value,"Parameter value",2); setup(closeGrid,"Close parameters",3);
         open.setDescription("Alt+O"); parameters.setDescription("Alt+L"); channel.setDescription("Alt+M"); bank.setDescription("Alt+K"); program.setDescription("Alt+P"); level.setDescription("Alt+G");
         grid.setDescription({}); value.setDescription({});
@@ -1606,9 +1625,9 @@ public:
         // Keyed controls intercept their own arrows before JUCE's native behavior;
         // the editor listener also handles Alt accelerators bubbling from children.
         addKeyListener(this);
-        setup(presetsButton,"Preset browser",39); presetsButton.setDescription("Alt+B"); presetsButton.onClick=[this]{openPresetBrowser();};
-        setup(saveButton,"Save preset",40); saveButton.setDescription("Ctrl+S"); saveButton.onClick=[this]{saveCurrent();};
-        setup(saveAsButton,"Save preset as",41); saveAsButton.setDescription("Ctrl+Shift+S"); saveAsButton.onClick=[this]{showSaveAs();};
+        setup(presetsButton,"Preset browser",37); presetsButton.setDescription("Alt+B"); presetsButton.onClick=[this]{openPresetBrowser();};
+        setup(saveButton,"Save preset",38); saveButton.setDescription("Ctrl+S"); saveButton.onClick=[this]{saveCurrent();};
+        setup(saveAsButton,"Save preset as",39); saveAsButton.setDescription("Ctrl+Shift+S"); saveAsButton.onClick=[this]{showSaveAs();};
         presetList.setName("Preset browser"); presetList.setTitle("Preset browser"); presetList.setWantsKeyboardFocus(true); presetList.setExplicitFocusOrder(1); presetList.addKeyListener(this); presetList.keyHandler=[this](const juce::KeyPress& k,juce::Component* origin){return handleKey(k,origin);}; addAndMakeVisible(presetList); presetList.setModel(this); presetList.setRowHeight(30); presetList.setMultipleSelectionEnabled(false);
         setup(parentButton,"Back",2); parentButton.onClick=[this]{parentFolder();};
         setup(panelOK,"OK",2); panelOK.onClick=[this]{if(panelAction) { auto action=panelAction; action(); }};
@@ -1618,11 +1637,11 @@ public:
         panelText.onReturnKey=[this]{if(panelMode==Panel::name&&panelAction) {auto action=panelAction;action();}};
         panelText.onEscapeKey=[this]{cancelPanel();};
         panelLabel.setTitle("Preset information"); panelLabel.setJustificationType(juce::Justification::centredLeft); addAndMakeVisible(panelLabel);
-        setup(exportButton,"Export",42); exportButton.setDescription("Export the map as SoundFont or instrument project, or the current program as SFZ. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
-        setup(instrumentButton,"Instrument Editor",43); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
-        setup(libraryInfoButton,"Library information",44);libraryInfoButton.onClick=[this]{openLibraryInfo();};
+        setup(exportButton,"Export",40); exportButton.setDescription("Export the map as SoundFont or instrument project, or the current program as SFZ. Alt+E opens the menu."); exportButton.onClick=[this]{chooseExportDepth();};
+        setup(instrumentButton,"Instrument Editor",41); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
+        setup(libraryInfoButton,"Library information",42);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST7: contextual mixer shortcuts, bank/program Tab stops, program-aware parameter title and MIDI/SFZ resets. Main: Ctrl+Up/Down channel; M mute, S solo, +/- master. Parameters: Ctrl+Up/Down program. Both: Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -1740,7 +1759,9 @@ public:
             r.removeFromTop(8); gridTitle.setBounds(r.removeFromTop(28)); grid.setBounds(r.removeFromTop(34)); r.removeFromTop(6);
             auto v=r.removeFromTop(38); valueReadout.setBounds(v.removeFromRight(180)); value.setBounds(v.reduced(0,2));
             r.removeFromTop(6); gridPageBounds=r.removeFromTop(20); gridArea=r.removeFromTop(240);
-            r.removeFromTop(6); hint.setBounds(r.removeFromTop(30)); closeGrid.setBounds(r.removeFromTop(34));shortcutsButton.setBounds(r.removeFromTop(34)); return;
+            r.removeFromTop(6); hint.setBounds(r.removeFromTop(30));
+            auto locations=r.removeFromTop(34); bank.setBounds(locations.removeFromLeft(locations.getWidth()/2).reduced(2,2)); program.setBounds(locations.reduced(2,2));
+            auto actions=r.removeFromTop(34); shortcutsButton.setBounds(actions.removeFromLeft(200)); closeGrid.setBounds(actions.removeFromLeft(200)); return;
         }
         open.setBounds(r.removeFromTop(30)); r.removeFromTop(4); parameters.setBounds(r.removeFromTop(30)); r.removeFromTop(8);
         auto line=[&](juce::Label& l,juce::Component& c){auto a=r.removeFromTop(38);l.setBounds(a.removeFromLeft(150));c.setBounds(a.reduced(0,3));};
@@ -1753,8 +1774,7 @@ public:
         auto routes=r.removeFromTop(104).reduced(0,15);
         for(int ch=0;ch<channels;++ch) routeLevels[ch].setBounds(routes.getX()+ch*cellWidth,routes.getY(),cellWidth,routes.getHeight());
         auto lv=r.removeFromTop(38); levelLabel.setBounds(lv.removeFromLeft(200)); levelReadout.setBounds(lv.removeFromRight(100)); level.setBounds(lv.reduced(0,3));
-        line(bankLabel,bank);line(programLabel,program);
-        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); auto lastButtons=r.removeFromTop(34);shortcutsButton.setBounds(lastButtons.removeFromLeft(180));aboutButton.setBounds(lastButtons.removeFromLeft(80));
+        auto buttons=r.removeFromTop(34); presetsButton.setBounds(buttons.removeFromLeft(125)); saveButton.setBounds(buttons.removeFromLeft(105)); saveAsButton.setBounds(buttons.removeFromLeft(115)); exportButton.setBounds(buttons.removeFromLeft(145)); instrumentButton.setBounds(buttons.removeFromLeft(160)); libraryInfoButton.setBounds(buttons.removeFromLeft(130)); line(bankLabel,bank);line(programLabel,program); auto lastButtons=r.removeFromTop(34);shortcutsButton.setBounds(lastButtons.removeFromLeft(180));aboutButton.setBounds(lastButtons.removeFromLeft(80));
     }
 private:
     Processor& proc;
@@ -1823,7 +1843,7 @@ private:
     View cached;
     std::vector<GridRow> rows;
     uint64_t revision=~uint64_t(0);
-    int shownCode=-1,gridShownCode=-1,stepIndex=0,lastSf2Row=rowGain,lastSfzRow=rowGain;
+    int shownCode=-1,gridShownCode=-1,gridShownChannel=-1,stepIndex=0,lastSf2Row=rowGain,lastSfzRow=rowGain;
     bool updating=false,dragging=false,gridOpen=false,updatingGrid=false,initialFocusPending=true,focusScheduled=false;
     bool returnFromChooser=false,announceLoaded=false;
     juce::String openBatchNotice;
@@ -1838,11 +1858,11 @@ private:
         const int w=gridArea.getWidth()/gridColumnsPerPage, h=gridArea.getHeight()/gridRowsPerColumn;
         return {gridArea.getX()+col*w,gridArea.getY()+row*h,w,h};
     }
-    static bool isGridFocus(int id) {return id>=50&&id<=53;}
+    static bool isGridFocus(int id) {return id>=50&&id<=55;}
     int focusId(juce::Component* c) {
         for(;c&&c!=this;c=c->getParentComponent()) {
             if(c==&open)return 1; if(c==&parameters)return 2; if(c==&channel)return 3;
-            if(c==&level)return 36; if(c==&bank)return 37; if(c==&program)return 38;
+            if(c==&level)return 36; if(c==&bank)return gridOpen?54:37; if(c==&program)return gridOpen?55:38;
             if(c==&presetsButton)return 39; if(c==&saveButton)return 40; if(c==&saveAsButton)return 41; if(c==&aboutButton)return 42; if(c==&exportButton)return 43; if(c==&instrumentButton)return 44;if(c==&libraryInfoButton)return 45;
             if(c==&shortcutsButton)return gridOpen?53:46; if(c==&grid)return 50; if(c==&value)return 51; if(c==&closeGrid)return 52;
             for(int i=0;i<channels;++i) {if(c==&channelLevels[i])return 4+i; if(c==&routeLevels[i])return 20+i;}
@@ -1850,7 +1870,7 @@ private:
     }
     juce::Component& focusTarget(int id) {
         if(id>=4&&id<20)return channelLevels[id-4]; if(id>=20&&id<36)return routeLevels[id-20];
-        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:return bank;case 38:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 45:return libraryInfoButton;case 46:case 53:return shortcutsButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
+        switch(id) {case 2:return parameters;case 3:return channel;case 36:return level;case 37:case 54:return bank;case 38:case 55:return program;case 39:return presetsButton;case 40:return saveButton;case 41:return saveAsButton;case 42:return aboutButton;case 43:return exportButton;case 44:return instrumentButton;case 45:return libraryInfoButton;case 46:case 53:return shortcutsButton;case 50:return grid;case 51:return value;case 52:return closeGrid;default:return open;}
     }
     void rememberFocus(int id) {
         if(!id)return;
@@ -1873,7 +1893,7 @@ private:
         if(entering) {rebuildGrid();showGrid(true);}
         else if(!isGridFocus(id)&&gridOpen) showGrid(false,&focusTarget(id));
         initialFocusPending=false; rememberFocus(id); focus(focusTarget(id));
-        if(entering&&generalKeyboard&&(id==50||id==51))speak(focusTarget(id),"Keyboard");
+        if(entering&&(id==50||id==51))speak(focusTarget(id),gridTitle.getText()+(generalKeyboard?juce::String(", Keyboard"):juce::String{}));
     }
     void returnTo(int id) {
         chooserReturn=id; returnFromChooser=true; chooserReturnedAt=juce::Time::getMillisecondCounter();
@@ -1946,30 +1966,46 @@ private:
     }
     void updateGridHint(){auto text=juce::String(generalKeyboard?"Keyboard: 36 keys select; arrows edit.":"Arrows: grid or value. Type to search. Enter: edit / browse. Esc: close.");if(generalKeyboard){for(const auto* id:{"up","down"}){auto key=shortcuts.hint(id);if(key.isNotEmpty())text+=" "+key+(juce::String(id)=="up"?" previous block.":" next block.");}}hint.setText(text,juce::dontSendNotification);}
     void showGrid(bool show,juce::Component* destination=nullptr) {
-        gridOpen=show; search.reset();updateGridHint();shortcutsButton.setVisible(true);shortcutsButton.setExplicitFocusOrder(show?4:45);
-        const auto main=std::array<juce::Component*,20>{&open,&parameters,&channel,&bank,&program,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton};
+        gridOpen=show; search.reset();updateGridHint();shortcutsButton.setVisible(true);shortcutsButton.setExplicitFocusOrder(show?5:45);
+        bank.setExplicitFocusOrder(show?3:43);program.setExplicitFocusOrder(show?4:44);closeGrid.setExplicitFocusOrder(6);
+        const auto main=std::array<juce::Component*,18>{&open,&parameters,&channel,&level,&channelLabel,&bankLabel,&programLabel,&levelLabel,&levelReadout,&channelGainLabel,&routingLabel,&presetsButton,&saveButton,&saveAsButton,&aboutButton,&exportButton,&instrumentButton,&libraryInfoButton};
         const auto panel=std::array<juce::Component*,6>{&grid,&value,&closeGrid,&gridTitle,&hint,&valueReadout};
         // Reveal the destination before hiding the old focused controls.
+        bank.setVisible(true);program.setVisible(true);
         if(show) for(auto* c:panel) c->setVisible(true);
         else { for(auto* c:main) c->setVisible(true); for(auto& c:channelLevels) c.setVisible(true); for(auto& c:routeLevels) c.setVisible(true); }
         resized();
         if(show) { if(hasKeyboardFocus(true)) focus(grid); for(auto* c:main) c->setVisible(false); for(auto& c:channelLevels) c.setVisible(false); for(auto& c:routeLevels) c.setVisible(false); }
         else { if(grid.hasKeyboardFocus(true)||value.hasKeyboardFocus(true)||closeGrid.hasKeyboardFocus(true)) focus(destination!=nullptr?*destination:static_cast<juce::Component&>(parameters)); for(auto* c:panel) c->setVisible(false); }
+        if(show) updateGridTitle(); else setTitle("LSFX");
         repaint();
     }
     void openParameters() {
         if(!gridOpen) { const int id=focusId(juce::Component::getCurrentlyFocusedComponent());proc.editorMemory.gridReturn=id&&!isGridFocus(id)?id:2; refresh(false); rebuildGrid(); showGrid(true); }
-        initialFocusPending=false; returnFromChooser=false; focus(grid);if(generalKeyboard)speak(grid,"Keyboard");
+        initialFocusPending=false; returnFromChooser=false; focus(grid);updateGridTitle();speak(grid,gridTitle.getText()+(generalKeyboard?juce::String(", Keyboard"):juce::String{}));
     }
     void closeParameters() { if(!gridOpen) return; restoreFocus(proc.editorMemory.gridReturn); }
+    juce::String channelName(int ch) const {
+        return "Channel "+juce::String(ch+1)+(proc.isMuted(ch)?juce::String(", Muted"):juce::String{})+(proc.isSolo(ch)?juce::String(", Solo"):juce::String{});
+    }
+    void refreshChannelNames() { for(int ch=0;ch<channels;++ch) if(channel.getItemText(ch)!=channelName(ch)) channel.changeItemText(ch+1,channelName(ch)); }
     int selectedChannel() const { return juce::jlimit(0,15,channel.getSelectedId()-1); }
     bool isSfzChannel(int ch) const { const auto* p=findPreset(cached.presets,proc.current(ch));return p&&p->sfzIndex>=0; }
     bool isCurrentSfz() const { return isSfzChannel(selectedChannel()); }
     bool currentProgramReady() const { return cached.ready&&!cached.loading&&findPreset(cached.presets,proc.current(selectedChannel()))!=nullptr; }
     const GridRow* selectedRow() const { const int i=grid.getSelectedItemIndex(); return i>=0&&i<static_cast<int>(rows.size())?&rows[static_cast<size_t>(i)]:nullptr; }
+    juce::String currentProgramName() const {
+        const int address=proc.current(selectedChannel());
+        const auto* preset=findPreset(cached.presets,address);
+        return "Bank "+number(address>>7)+", Program "+number(address&127)+", "+(preset?preset->name:juce::String("Empty"));
+    }
+    void updateGridTitle() {
+        const auto text=juce::String("Parameters, Channel ")+juce::String(selectedChannel()+1)+", "+currentProgramName();
+        gridTitle.setText(text,juce::dontSendNotification);gridTitle.setTitle(text);setTitle(gridOpen?text:juce::String("LSFX"));
+    }
     void rebuildGrid() {
         const int preferred=currentProgramReady()?(isCurrentSfz()?lastSfzRow:lastSf2Row):proc.editorMemory.emptyRow;
-        gridShownCode=proc.current(selectedChannel());
+        gridShownCode=proc.current(selectedChannel());gridShownChannel=selectedChannel();
         rows.clear();
         rows.push_back({rowGain,"Output gain",-60,6,0.1,false," dB"});
         rows.push_back({rowRoute,"Output routing",0,stereoBuses-1,1,true,{}});
@@ -1977,10 +2013,12 @@ private:
             if(isCurrentSfz()) {
                 rows.push_back({rowInstrumentGain,"SFZ instrument gain",sfzGainMin,sfzGainMax,0.1,false," dB"});
                 rows.push_back({rowSfzQuality,"SFZ live sample quality",0,11,1,true,{}});
+                bool hasPan=false;
                 if(const auto* p=findPreset(cached.presets,proc.current(selectedChannel()))) {
                     if(const auto it=cached.labels.find(playbackPath(*p));it!=cached.labels.end())
-                        for(const auto& cc:it->second) rows.push_back({cc.cc,cc.name+" (CC"+juce::String(cc.cc)+")",0,127,1,false,{}});
+                        for(const auto& cc:it->second) if(cc.cc>0&&cc.cc!=32&&cc.cc<120) {hasPan=hasPan||cc.cc==10; rows.push_back({cc.cc,cc.name+" (CC"+juce::String(cc.cc)+")",0,127,1,false,{}});}
                 }
+                if(!hasPan) rows.push_back({10,"Pan (CC10)",0,127,1,false,{}});
             } else {
                 rows.push_back({rowChannel,"MIDI channel",1,16,1,true,{}});
                 rows.push_back({rowInterpolation,"SF2 interpolation",0,2,1,true,{}});
@@ -1996,7 +2034,7 @@ private:
             if(!isCurrentSfz()) rows.push_back({rowMidiFX,"MIDI effects reception",0,1,1,true,{}});
             for(int i=0;i<fxCount;++i) { if(i==drumTrim||(isCurrentSfz()&&(i==sf2Dynamics||i==sf2Ambience))) continue; const auto& f=fxSpecs[i]; rows.push_back({fxRow(i),f.label,double(f.lo),double(f.hi),1,i==rvType||i==chType||i==delayMode||i==sf2Dynamics||i==sf2Ambience,f.unit}); }
         }
-        gridTitle.setText(currentProgramReady()?(juce::String(isCurrentSfz()?"SFZ parameters - channel ":"SF2 parameters - channel ")+juce::String(selectedChannel()+1)):juce::String("Parameters"),juce::dontSendNotification);
+        updateGridTitle();
         updatingGrid=true; grid.clear(juce::dontSendNotification);
         int target=0;
         for(size_t i=0;i<rows.size();++i) { if(rows[i].id==preferred) target=static_cast<int>(i); grid.addItem(rowLine(rows[i]),static_cast<int>(i)+1); }
@@ -2013,7 +2051,8 @@ private:
         if(r.id==rowMidiFX) return proc.midiFXParameter().getIndex();
         if(r.id==rowSfzQuality) return proc.sfzQualityParameter().getIndex();
         if(r.id==rowChannel) return selectedChannel()+1;
-        return currentProgramReady()?proc.getControl(selectedChannel(),r.id):unset;
+        if(!currentProgramReady()) return unset;
+        const auto v=proc.getControl(selectedChannel(),r.id);return r.id==10&&v==unset?defaultMidiControl(10):v;
     }
     juce::String formatValue(const GridRow& r,double v) const {
         if(v==unset) return "Instrument default (not read)";
@@ -2043,6 +2082,34 @@ private:
     }
     juce::String rowName(const GridRow& r) const { return r.id==rowGain||r.id==rowRoute||compIndex(r.id)>=0?r.name+" channel "+juce::String(selectedChannel()+1):r.name; }
     juce::String rowLine(const GridRow& r) const { return rowName(r)+" "+formatValue(r,readRow(r)); }
+    int defaultMidiControl(int id) const {
+        if(id>=128) return 0;
+        if(isCurrentSfz()) {
+            if(const auto* preset=findPreset(cached.presets,proc.current(selectedChannel()))) {
+                if(const auto it=cached.labels.find(playbackPath(*preset));it!=cached.labels.end())
+                    for(const auto& cc:it->second) if(cc.cc==id && cc.initial!=unset) return cc.initial;
+            }
+        }
+        if(id==7) return 100;
+        if(id==10) return 64;
+        if(id==11) return 127;
+        if(id==91&&!isCurrentSfz()&&proc.fxParameter(sf2Ambience).getValue()>0.5f) return 40;
+        if(id==0||id==32||id>=120||id<0) return unset;
+        return 0;
+    }
+    void resetSelected(juce::Component& source) {
+        if(auto* r=selectedRow()) {
+            const auto copy=*r; const int f=fxIndex(copy.id); double reset=0; bool supported=true;
+            if(const int c=compIndex(copy.id);c>=0) reset=lsfx::compSpecs[c].initial;
+            else if(f>=0) reset=fxSpecs[f].initial;
+            else if(copy.id>=0) { reset=defaultMidiControl(copy.id);supported=reset!=unset&&currentProgramReady(); }
+            else if(copy.id==rowGain||copy.id==rowRoute||copy.id==rowInstrumentGain) reset=0;
+            else if(copy.id==rowInterpolation||copy.id==rowMidiFX||copy.id==rowChannel) reset=1;
+            else if(copy.id==rowEffects||copy.id==rowSfzQuality) reset=0;
+            else supported=false;
+            if(supported) { const auto before=readRow(copy); if(std::abs(before-reset)>0.000001) {writeRow(copy,reset);refreshGridValues();const auto after=readRow(copy);if(after!=before)speak(source,formatValue(copy,after));} }
+        }
+    }
     void writeRow(const GridRow& r,double v) {
         v=juce::jlimit(r.low,r.high,r.low+std::round((v-r.low)/r.step)*r.step);
         auto set=[v](juce::RangedAudioParameter& p){ p.beginChangeGesture(); p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(v))); p.endChangeGesture(); };
@@ -2055,7 +2122,7 @@ private:
         else if(r.id==rowEffects) set(proc.effectsParameter());
         else if(r.id==rowMidiFX) set(proc.midiFXParameter());
         else if(r.id==rowSfzQuality) set(proc.sfzQualityParameter());
-        else if(r.id==rowChannel) { proc.setUiChannel(juce::roundToInt(v)-1); channel.setSelectedId(juce::roundToInt(v),juce::dontSendNotification); shownCode=-1; refresh(true); gridTitle.setText("SF2 parameters - channel "+juce::String(selectedChannel()+1),juce::dontSendNotification); }
+        else if(r.id==rowChannel) { proc.setUiChannel(juce::roundToInt(v)-1); channel.setSelectedId(juce::roundToInt(v),juce::dontSendNotification); shownCode=-1; refresh(true); }
         else proc.setControl(selectedChannel(),r.id,juce::roundToInt(v));
     }
     void syncValue() {
@@ -2165,6 +2232,38 @@ private:
         control.setSelectedItemIndex(target,juce::sendNotificationSync);
         speak(control,control.getText());
     }
+    void adjustQuickGain(bool master,int direction) {
+        auto& param=master?proc.gainParameter():proc.channelGainParameter(selectedChannel());
+        const auto next=juce::jlimit(channelGainMin,channelGainMax,param.get()+float(direction)*0.1f*stepWidths[stepIndex]);
+        const auto normalized=param.convertTo0to1(next);
+        if(std::abs(normalized-param.convertTo0to1(param.get()))<0.000001f) return;
+        param.beginChangeGesture();param.setValueNotifyingHost(normalized);param.endChangeGesture();
+        refresh(false);
+        announce((master?juce::String("Master output gain"):juce::String("Channel ")+juce::String(selectedChannel()+1)+" output gain")+", "+juce::String(param.get(),1)+" dB");
+    }
+    void changeQuickChannel(int delta) {
+        const int next=selectedChannel()+delta;
+        if(cached.loading||proc.getView().loading||!juce::isPositiveAndBelow(next,channels)) return;
+        proc.setUiChannel(next);channel.setSelectedId(next+1,juce::dontSendNotification);shownCode=-1;refresh(true);
+        announce(channelName(next)+", "+currentProgramName());
+    }
+    void changeQuickProgram(int delta) {
+        if(cached.loading||proc.getView().loading) return;
+        const int address=proc.current(selectedChannel()), b=address>>7;
+        // Step among mapped programs in the current bank, not empty locations.
+        for(int next=(address&127)+delta;next>=0&&next<lsfx::programCount;next+=delta) {
+            if(!findPreset(cached.presets,pack(b,next))) continue;
+            proc.select(selectedChannel(),b,next);refresh(false);announce(currentProgramName());return;
+        }
+    }
+    void changeQuickPan(int delta) {
+        if(!currentProgramReady()||proc.getView().loading) return;
+        const int before=proc.getControl(selectedChannel(),10), base=before==unset?defaultMidiControl(10):before;
+        const int next=juce::jlimit(0,127,base+delta*stepWidths[stepIndex]);
+        if(next==base)return;
+        proc.setControl(selectedChannel(),10,next);refreshGridValues();
+        if(proc.getControl(selectedChannel(),10)==next) announce("Channel "+juce::String(selectedChannel()+1)+", Pan "+juce::String(next));
+    }
     bool handleKey(const juce::KeyPress& input,juce::Component* origin) {
         if(panelMode==Panel::shortcuts||panelMode==Panel::instrument||exportDepthMenuOpen) return false; // modal menu/editor owns its keyboard context
         origin=keyboardControl(origin);
@@ -2179,9 +2278,9 @@ private:
             publishReturnedFocus(focusTarget(chooserReturn));
         }
         if(chooser||catalogBusy||exportDepthMenuOpen) return false;
-        if(panelMode==Panel::none&&!gridOpen&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive()))return false;
+        if(panelMode==Panel::none&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive()))return false;
         auto k=input;
-        const int scope=panelMode==Panel::none?1:panelMode==Panel::notes?4:panelMode==Panel::browser?8:panelMode==Panel::about?16:panelMode==Panel::exportProgress?32:0;
+        const int scope=panelMode==Panel::none?(gridOpen?lsfx::shortcuts::gridScope:lsfx::shortcuts::mainScope):panelMode==Panel::notes?4:panelMode==Panel::browser?8:panelMode==Panel::about?16:panelMode==Panel::exportProgress?32:0;
         if(scope&&!shortcuts.translate(input,scope,k))return true;
         const auto code=k.getKeyCode(); const auto mods=k.getModifiers();
         const auto ch=juce::CharacterFunctions::toLowerCase(((code>='A'&&code<='Z')||(code>='a'&&code<='z'))?static_cast<juce::juce_wchar>(code):k.getTextCharacter()!=0?k.getTextCharacter():static_cast<juce::juce_wchar>(code));
@@ -2209,11 +2308,27 @@ private:
         if(importInProgress) return true;
         if(cached.loading&&(origin==&bank||origin==&program||origin==&channel)&&!alt&&!ctrl&&(vertical||horizontal||page||boundary||code==juce::KeyPress::returnKey||juce::CharacterFunctions::isLetterOrDigit(k.getTextCharacter()))) return true;
         initialFocusPending=false; rememberFocus(focusId(origin));
-        if(!gridOpen&&(bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive())) return false;
+        if((bank.isPopupActive()||program.isPopupActive()||channel.isPopupActive())) return false;
+        const auto quick=lsfx::shortcuts::fromKey(k);
+        if(ctrl&&!alt&&vertical) {
+            if(mods.isShiftDown()) adjustQuickGain(false,direction);
+            else if(gridOpen) changeQuickProgram(-direction);
+            else changeQuickChannel(-direction);
+            return true;
+        }
+        if(ctrl&&!alt&&!mods.isShiftDown()&&horizontal) {changeQuickPan(direction);return true;}
+        if(!gridOpen&&quick.mods==0) {
+            if(quick.code=='+'||quick.code=='-') {adjustQuickGain(true,quick.code=='+'?1:-1);return true;}
+            if(quick.code=='M'||quick.code=='S') {
+                const int current=selectedChannel();const bool mute=quick.code=='M';
+                const bool on=mute?proc.toggleMute(current):proc.toggleSolo(current);
+                refreshChannelNames();announce("Channel "+juce::String(current+1)+(mute?", Mute ":", Solo ")+(on?"on":"off"));return true;
+            }
+        }
         if(ctrl&&!alt&&(ch=='s'||code==19||k.getTextCharacter()==19)) {if(mods.isShiftDown()) showSaveAs(); else saveCurrent();return true;}
         if(gridOpen&&!alt&&!ctrl&&code==juce::KeyPress::tabKey) {
-            std::array<juce::Component*,4> stops{&grid,&value,&shortcutsButton,&closeGrid};
-            auto it=std::find(stops.begin(),stops.end(),origin);int i=it==stops.end()?0:int(it-stops.begin());focus(*stops[size_t((i+(mods.isShiftDown()?3:1))%4)]);
+            std::array<juce::Component*,6> stops{&grid,&value,&bank,&program,&shortcutsButton,&closeGrid};
+            auto it=std::find(stops.begin(),stops.end(),origin);int i=it==stops.end()?0:int(it-stops.begin());focus(*stops[size_t((i+(mods.isShiftDown()?5:1))%6)]);
             return true;
         }
         // The channel gain strip is one logical Tab stop, even though each
@@ -2234,6 +2349,7 @@ private:
             }
         }
 
+        if(gridOpen&&(origin==&grid||origin==&value)&&!alt&&!ctrl&&!mods.isShiftDown()&&code==juce::KeyPress::backspaceKey) {search.reset();resetSelected(*origin);return true;}
         if(gridOpen&&ctrl&&alt&&!mods.isShiftDown()&&ch=='k') {
             generalKeyboard=!generalKeyboard;setKeyboardTheme("general",generalKeyboard);updateGridHint();search.reset();focus(grid);speak(grid,generalKeyboard?"Keyboard":"Standard");return true;
         }
@@ -2275,9 +2391,9 @@ private:
             if(ch=='c'&&gridOpen) {closeParameters();return true;}
             juce::Component* target=nullptr;
             if(ch=='m') target=&channel; else if(ch=='k') target=&bank; else if(ch=='p') target=&program; else if(ch=='g') target=&level; else if(ch=='u') target=&channelLevels[lastGainChannel]; else if(ch=='r') target=&routeLevels[lastRouteChannel];
-            if(target) {if(target->isEnabled()) {if(gridOpen) showGrid(false,target); focus(*target);} return true;}
+            if(target) {if(target->isEnabled()) {if(gridOpen&&target!=&bank&&target!=&program) showGrid(false,target); focus(*target);} return true;}
         }
-        if(!gridOpen&&!alt&&!mods.isShiftDown()&&(origin==&bank||origin==&program)
+        if(!alt&&!mods.isShiftDown()&&(origin==&bank||origin==&program)
             &&((!ctrl&&(vertical||horizontal||page||boundary))||(ctrl&&boundary))) {
             if(!cached.loading) navigateLocation(origin==&bank?static_cast<juce::ComboBox&>(bank):static_cast<juce::ComboBox&>(program),code,ctrl);
             return true;
@@ -2294,10 +2410,10 @@ private:
             }
             return true;
         }
-        if(!gridOpen&&!alt&&!ctrl&&code==juce::KeyPress::deleteKey&&(origin==&bank||origin==&program)) {
+        if(!alt&&!ctrl&&code==juce::KeyPress::deleteKey&&(origin==&bank||origin==&program)) {
             if(!cached.loading) requestClearLocation(origin==&bank);return true;
         }
-        if(!gridOpen&&!alt&&!ctrl&&code==juce::KeyPress::returnKey&&(origin==&bank||origin==&program)) {
+        if(!alt&&!ctrl&&code==juce::KeyPress::returnKey&&(origin==&bank||origin==&program)) {
             if(!cached.loading) {if(origin==&bank) browseImport(false);else browseImport(true);} return true;
         }
         if(gridOpen&&!alt&&!ctrl&&code==juce::KeyPress::escapeKey) {closeParameters();return true;}
@@ -2323,21 +2439,7 @@ private:
                 }
                 search.reset();
             }
-            if(code==juce::KeyPress::backspaceKey) {
-                if(auto* r=selectedRow()) {
-                    const auto copy=*r; const int f=fxIndex(copy.id); double reset=0; bool supported=true;
-                    if(const int c=compIndex(copy.id);c>=0) reset=lsfx::compSpecs[c].initial;
-                    else if(f>=0) reset=fxSpecs[f].initial;
-                    else if(copy.id>=128) reset=0;
-                    else if(copy.id==rowGain||copy.id==rowRoute||copy.id==rowInstrumentGain) reset=0;
-                    else if(copy.id==rowInterpolation) reset=1;
-                    else if(copy.id==rowEffects||copy.id==rowSfzQuality) reset=0;
-                    else if(copy.id==rowMidiFX) reset=1;
-                    else supported=false;
-                    if(supported) {const auto before=readRow(copy); if(std::abs(before-reset)>0.000001) {writeRow(copy,reset);refreshGridValues(); const auto after=readRow(copy); if(after!=before) speak(*origin,formatValue(copy,after));}}
-                }
-                return true;
-            }
+
         }
         if(routeCh>=0) {
             if(horizontal) {const int next=juce::jlimit(0,channels-1,routeCh+direction); if(next!=routeCh) {lastRouteChannel=next;focus(routeLevels[next]);} return true;}
@@ -2516,7 +2618,8 @@ private:
         if(panelMode==Panel::notes) {proc.setNoteLearnChannel(-1);startTimerHz(5);}
         panelMode=Panel::none; panelAction={}; panelCancelAction={}; sourceAction={}; sourceEntries.clear();
         hidePanelControls(); showGrid(false); initialFocusPending=false; returnFromChooser=false;
-        restoreFocus(destination?focusId(destination):panelReturn);
+        const int targetId=destination?((destination==&bank||destination==&program)&&isGridFocus(panelReturn)?(destination==&bank?54:55):focusId(destination)):panelReturn;
+        restoreFocus(targetId);
     }
     void cancelPanel() {
         if(panelMode==Panel::none) return;
@@ -3120,7 +3223,7 @@ private:
     static juce::String number(int n) {return juce::String(n).paddedLeft('0',3);}
     void browseImport(bool single) {
         if(chooser||catalogBusy||cached.loading||importInProgress) return;
-        importInProgress=true; pendingReturnMessage.clear(); chooserReturn=single?38:37; rememberFocus(chooserReturn);
+        importInProgress=true; pendingReturnMessage.clear(); chooserReturn=gridOpen?(single?55:54):(single?38:37); rememberFocus(chooserReturn);
         const int ch=selectedChannel(),code=proc.current(ch),destBank=bank.getSelectedId()>0?bank.getSelectedId()-1:code>>7,destProgram=program.getSelectedId()>0?program.getSelectedId()-1:code&127;
         auto start=recalledDirectory(single?"importProgramDirectory":"importBankDirectory",juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
         chooser=std::make_unique<juce::FileChooser>(single?"Import SF2, SFZ, GIG, Akai or Roland program":"Import SF2, GIG, Akai or Roland bank",start,single?"*.sf2;*.sf3;*.sfz;*.gig;*.td0;*.img;*.akai;*.ima;*.dsk;*.raw;*.flp;*.fdd;*.disk;*.bin;*.dd;*.hd;*.out;*.edm":"*.sf2;*.sf3;*.gig;*.td0;*.img;*.akai;*.ima;*.dsk;*.raw;*.flp;*.fdd;*.disk;*.bin;*.dd;*.hd;*.out;*.edm",true,false,this);
@@ -3210,7 +3313,7 @@ private:
     void apply() {
         if(bank.getSelectedId()>0 && program.getSelectedId()>0) {
             int b=bank.getSelectedId()-1,p=program.getSelectedId()-1;
-            proc.select(selectedChannel(),b,p); shownCode=pack(b,p);
+            proc.select(selectedChannel(),b,p); shownCode=pack(b,p); if(gridOpen) rebuildGrid();
         }
     }
     void refresh(bool force) {
@@ -3219,6 +3322,7 @@ private:
         if(pendingBrowserPreset!=juce::File{}&&!cached.loading&&proc.currentPresetFile()==pendingBrowserPreset) {
             if(cached.ready||cached.path.isEmpty()) {preset_browser_memory::remember(presetRoot(),pendingBrowserPreset,settingsName);pendingBrowserPreset=juce::File{};}
         }
+        if(!channel.isPopupActive()) refreshChannelNames();
         if(channel.getSelectedId()!=proc.uiChannel()+1&&!channel.isPopupActive()) {channel.setSelectedId(proc.uiChannel()+1,juce::dontSendNotification);shownCode=-1;}
         const int code=proc.current(selectedChannel()); const int previousCode=shownCode;
         if(force||changed||code!=shownCode) {
@@ -3247,7 +3351,7 @@ private:
             if(!routeDragging[ch]&&routing.getValue()!=proc.routeParameter(ch).getIndex()) {routing.setValue(proc.routeParameter(ch).getIndex(),juce::dontSendNotification);repaint();}
             if(!channelDragging[ch]) {const auto v=proc.channelGainParameter(ch).get(); if(std::abs(c.getValue()-v)>0.000001) {c.setValue(v,juce::dontSendNotification);repaint();}}
         }
-        if(gridOpen) {if(changed||code!=gridShownCode) {gridShownCode=code;rebuildGrid();} else refreshGridValues();}
+        if(gridOpen) {if(changed||code!=gridShownCode||selectedChannel()!=gridShownChannel) {rebuildGrid();} else refreshGridValues();}
         if(announceLoaded&&!cached.loading&&!chooser&&!returnFromChooser&&!importInProgress&&hasKeyboardFocus(true)) {
             announceLoaded=false;
             if(cached.status.contains("experimental GIG")&&openBatchNotice.isEmpty())openBatchNotice="; GIG TEST1.3";

@@ -6,10 +6,35 @@ int main(){
     Settings s; int failures=0;
     auto check=[&](bool ok){if(!ok)++failures;};
     auto grid=indexOf("grid"), theme=indexOf("theme"), page3=indexOf("page3"), rename=indexOf("renamePreset");
-    check(definitions.size()==66);
+    check(definitions.size()==78);
     for(size_t i=0;i<definitions.size();++i)for(size_t j=i+1;j<definitions.size();++j)
         check(!(definitions[i].scope&definitions[j].scope)||definitions[i].original!=definitions[j].original);
     K output;
+    {
+        Settings local;
+        const Chord up{K::upKey,ctrl}, down{K::downKey,ctrl};
+        check(local.assigned(up,mainScope)==indexOf("mainPrevChannel"));
+        check(local.assigned(up,gridScope)==indexOf("gridPrevProgram"));
+        check(local.assigned(up,2)==indexOf("previousZone"));
+        check(local.assigned(down,mainScope)==indexOf("mainNextChannel"));
+        check(local.assigned(down,gridScope)==indexOf("gridNextProgram"));
+        check(local.assigned({'M',0},gridScope)<0);
+        check(local.assigned({'S',0},gridScope)<0);
+        check(local.assigned({'+',0},gridScope)<0);
+        check(local.assigned({K::leftKey,ctrl},mainScope)==indexOf("channelPanLeft"));
+        check(local.assigned({K::leftKey,ctrl},gridScope)==indexOf("channelPanLeft"));
+        check(local.change(indexOf("mainPrevChannel"),{'J',alt}).isEmpty());
+        check(!local.translate(toKey(up),mainScope,output));
+        check(local.translate(toKey(up),gridScope,output)&&fromKey(output)==up);
+        check(local.translate(toKey({'J',alt}),mainScope,output)&&fromKey(output)==up);
+        check(local.change(indexOf("gridPrevProgram"),{'J',alt}).isEmpty());
+        check(local.change(indexOf("channelMute"),{'X',0}).isEmpty());
+        check(local.translate(toKey({'X',0}),mainScope,output)&&fromKey(output)==Chord{'M',0});
+        check(local.translate(toKey({'X',0}),gridScope,output)&&fromKey(output)==Chord{'X',0});
+        check(fromKey(K(K::numberPadAdd,juce::ModifierKeys(),'+'))==Chord{'+',0});
+        check(fromKey(K('=',juce::ModifierKeys(shift),'+'))==Chord{'+',0});
+    }
+
     check(s.translate(toKey({'L',alt}),1,output)&&fromKey(output)==Chord{'L',alt});
     check(s.change(grid,{'J',alt}).isEmpty());
     check(!s.translate(toKey({'L',alt}),1,output));
