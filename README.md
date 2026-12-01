@@ -101,9 +101,13 @@ Alt+O accepts raw DD/HD `.akai` / `.img` images and normal-compression TD0 image
 Raw Akai floppy images also accept .ima, .dsk, .raw, .flp, .fdd, .disk, .bin, .dd and .hd. These are filename aliases only: the existing decoder validates supported DD/HD layouts or normal TD0. ISO, HFE, IMD, compressed archives and other containers are not supported.
 
 ## 0.99.6 TEST4 — Roland S-50 / S-550
-Alt+O accepts raw 720 KiB Roland .out and other previously accepted raw image extensions. The reader distinguishes Roland and Akai by the header, imports patches, 12-bit PCM at 15/30 kHz, tone key maps, velocity switching, tuning and loop positions. Sub tones use their stored waveform coordinates. Eight-stage TVA, velocity mix/crossfade, one-shot and alternating loops are approximated; original TVF/LFO/output assignments are not reproduced. S-770, Roland TD0/HFE and other geometries are not supported. Extract ZIPs before import.
+Alt+O accepts raw 720 KiB Roland .out and other previously accepted raw image extensions. The reader distinguishes Roland and Akai by the header, imports patches, 12-bit PCM at 15/30 kHz, tone key maps, velocity switching, tuning and loop positions. Sub tones use their stored waveform coordinates. Eight-stage TVA, velocity mix/crossfade, one-shot and alternating loops are approximated; original TVF/LFO/output assignments are not reproduced. Roland TD0/HFE and other geometries are not supported. Extract ZIPs before import.
 
 
 ## TEST5 – Mirage
 
 Experimental Mirage import: raw 440 KiB images (IMG, EDM and supported raw aliases), 8-bit PCM, Lower/Upper, four programs per sound, static paired wavesample balance, approximate tuning and envelopes. SoundProcess/HFE unsupported. Alt+O returns focus to Program after accepting a recognized file; cancellation retains previous focus.
+
+## TEST6 – Roland S-770
+
+Experimental SYS-772 v2 1.44 MB first-floppy import via Alt+O. PCM16 at original sample rates, Patch/Partial/Sample mapping, velocity zones, static pan and tuning, sustain loops and approximate TVA envelopes. Stereo sides remain separate panned mono zones. Only complete patches are imported; patches referencing unavailable companion-floppy data are reported and omitted at their original program addresses. Multi-disk assembly, CD-ROM, release-loop transitions, dynamic filters, modulation and exact velocity crossfades are not implemented. Existing imports and Program focus remain unchanged.

@@ -2,6 +2,7 @@
 #include "GigImport.h"
 #include "RolandImport.h"
 #include "MirageImport.h"
+#include "RolandS7xxImport.h"
 namespace lsfx::instrument {
 // Read-only Akai floppy importer. Layout references: mpc2emu AKAI_S3000_FORMAT.md
 // and Old File Viewer TeleDisk format notes. No external executable required.
@@ -61,7 +62,7 @@ public:
     LibraryImport all(){Library p;std::set<std::string> w;for(auto x:programs){auto r=convert(x.second);w.insert(r.warnings.begin(),r.warnings.end());p.emplace(x.first,std::move(r.project));}return finishLibraryImport(std::move(p),std::move(w));}
 };
 inline bool isAkaiPath(const Path& p){auto x=sfzexport::lower(p.extension().u8string());return x==".td0"||x==".img"||x==".akai"||x==".ima"||x==".dsk"||x==".raw"||x==".flp"||x==".fdd"||x==".disk"||x==".bin"||x==".dd"||x==".hd"||x==".out"||x==".edm";}
-inline LibraryImport importLegacyLibrary(const Path& p){if(RolandReader::matches(p))return RolandReader(p).all();if(MirageReader::matches(p))return MirageReader(p).all();if(RolandReader::signature(p)=="S770")throw std::runtime_error("Roland S-770 16-bit disks are not supported yet");return isAkaiPath(p)?AkaiReader(p).all():importGigLibrary(p);}
-inline SourceImport importLegacyProgram(const Path& p,Address a){if(RolandReader::matches(p))return RolandReader(p).one(a);if(MirageReader::matches(p))return MirageReader(p).one(a);if(RolandReader::signature(p)=="S770")throw std::runtime_error("Roland S-770 16-bit disks are not supported yet");return isAkaiPath(p)?AkaiReader(p).one(a):GigReader(p).one(a);}
-inline std::map<Address,std::string> legacyCatalog(const Path& p){if(RolandReader::matches(p))return RolandReader(p).catalog();if(MirageReader::matches(p))return MirageReader(p).catalog();if(RolandReader::signature(p)=="S770")throw std::runtime_error("Roland S-770 16-bit disks are not supported yet");return isAkaiPath(p)?AkaiReader(p).catalog():GigReader(p).catalog();}
+inline LibraryImport importLegacyLibrary(const Path& p){if(RolandReader::matches(p))return RolandReader(p).all();if(MirageReader::matches(p))return MirageReader(p).all();if(RolandReader::signature(p)=="S770")return RolandS7xxReader(p).all();return isAkaiPath(p)?AkaiReader(p).all():importGigLibrary(p);}
+inline SourceImport importLegacyProgram(const Path& p,Address a){if(RolandReader::matches(p))return RolandReader(p).one(a);if(MirageReader::matches(p))return MirageReader(p).one(a);if(RolandReader::signature(p)=="S770")return RolandS7xxReader(p).one(a);return isAkaiPath(p)?AkaiReader(p).one(a):GigReader(p).one(a);}
+inline std::map<Address,std::string> legacyCatalog(const Path& p){if(RolandReader::matches(p))return RolandReader(p).catalog();if(MirageReader::matches(p))return MirageReader(p).catalog();if(RolandReader::signature(p)=="S770")return RolandS7xxReader(p).catalog();return isAkaiPath(p)?AkaiReader(p).catalog():GigReader(p).catalog();}
 }

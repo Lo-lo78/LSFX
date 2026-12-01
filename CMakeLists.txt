@@ -150,3 +150,8 @@ add_executable(LSFXAkaiImportSmoke Tests/AkaiImportSmoke.cpp)
 if(WIN32)
     target_compile_definitions(LSFXAkaiImportSmoke PRIVATE NOMINMAX)
 endif()
+
+add_executable(LSFXRolandS7xxSmoke Tests/RolandS7xxSmoke.cpp)
+if(WIN32)
+    target_compile_definitions(LSFXRolandS7xxSmoke PRIVATE NOMINMAX)
+endif()

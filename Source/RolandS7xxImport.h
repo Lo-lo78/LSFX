@@ -1,0 +1,36 @@
+#pragma once
+#include "GigImport.h"
+namespace lsfx::instrument {
+// SYS-772 v2 HD floppy layout verified on L701_1.OUT and L701_3.OUT.
+// Parameter field reference: smpl-extract 0.3.0, Counselor Chip (MIT).
+// Unlike hard disks, floppy patch records are 256 bytes with direct partial
+// indices; sample records are packed ten per sector. Audio is sequential.
+class RolandS7xxReader {
+    Bytes disk;
+    struct Wave { size_t offset=0, bytes=0; unsigned start=0, end=0, loop=0, loopEnd=0, mode=0, rate=0, root=0; bool available=false; };
+    std::vector<Wave> waves;
+    std::map<Address,int> patches;
+    std::set<std::string> missing;
+    std::map<unsigned,Sample> samples;
+    unsigned partialCount=0;
+    static constexpr size_t audioBase=0x1f800,cluster=0x2400;
+    static int sb(unsigned x){return x<128?int(x):int(x)-256;}
+    std::string label(size_t pos)const{std::string x;for(size_t i=0;i<16;++i){auto c=disk.at(pos+i);x+=c>=32&&c<127?char(c):c==127?'-':' ';}while(!x.empty()&&x.back()==' ')x.pop_back();return x;}
+    static size_t patch(unsigned i){return 0x8e00+256*i;}
+    static size_t partial(unsigned i){return 0x10e00+128*i;}
+    static size_t wave(unsigned i){return 0x18e00+(i/10)*512+(i%10)*48;}
+    static int gain(unsigned level){return level?int(std::round(2000*std::log10(std::min(level,127u)/127.0))):-14400;}
+    static int timeMs(unsigned value){return int(std::round(std::pow(10001.0,std::min(value,127u)/127.0)-1.0));}
+    bool complete(unsigned i)const{auto p=patch(i);bool any=false;for(unsigned key=0;key<88;++key){unsigned id=disk[p+32+key];if(id==255)continue;if(id>=partialCount)return false;auto q=partial(id);for(unsigned slot=0;slot<4;++slot){auto s=q+16+16*slot;unsigned sample=u16(disk,s);if(sample==65535||disk[s+3]==0)continue;if(sample>=waves.size()||!waves[sample].available)return false;any=true;}}return any;}
+    Zone sampleZone(unsigned id,SourceImport& r,std::map<unsigned,int>& ids){const auto& a=waves.at(id);require(a.available,"Roland S-7xx sample unavailable; next floppy required");auto found=ids.find(id);int index;if(found==ids.end()){
+        auto cached=samples.find(id);if(cached==samples.end()){auto w=std::make_shared<Blob>();unsigned n=a.end-a.start+1;tag(*w,"RIFF");add32(*w,36+n*2);tag(*w,"WAVE");tag(*w,"fmt ");add32(*w,16);add16(*w,1);add16(*w,1);add32(*w,a.rate);add32(*w,a.rate*2);add16(*w,2);add16(*w,16);tag(*w,"data");add32(*w,n*2);bool rev=a.mode==5||a.mode==6;for(unsigned j=0;j<n;++j){auto frame=rev?a.end-j:a.start+j;add16(*w,u16(disk,a.offset+2*frame));}cached=samples.emplace(id,Sample{label(wave(id)),"wav",w,fingerprint(*w),int(a.root),int(n)}).first;}
+        index=int(r.project.samples.size());r.project.samples.push_back(cached->second);ids.emplace(id,index);
+    }else index=found->second;
+    Zone z;z.sample=index;z.root=int(a.root);z.endFrame=int(a.end-a.start);if(a.mode!=2&&a.mode!=5&&a.loop>=a.start&&a.loopEnd<=a.end&&a.loop+1<a.loopEnd){z.loopMode=(a.mode==1||a.mode==3)?2:1;if(a.mode==6){z.loopStart=int(a.end-a.loopEnd);z.loopEnd=int(a.end-a.loop);}else{z.loopStart=int(a.loop-a.start);z.loopEnd=int(a.loopEnd-a.start);}}return z;}
+public:
+    explicit RolandS7xxReader(const Path& path){std::ifstream f(path,std::ios::binary|std::ios::ate);require(bool(f)&&f.tellg()==1474560,"Unsupported Roland S-7xx image geometry (expected 1.44 MB first floppy)");disk.resize(1474560);f.seekg(0);f.read(reinterpret_cast<char*>(disk.data()),disk.size());require(bool(f)&&std::string(reinterpret_cast<const char*>(disk.data()+4),10)=="S770 MR25A"&&std::string(reinterpret_cast<const char*>(disk.data()+33),18)=="SYS-772 Sound Disk","Unsupported Roland S-7xx floppy header");unsigned np=u16(disk,0x10a),ns=u16(disk,0x10e);partialCount=u16(disk,0x10c);require(np>0&&np<=128&&partialCount>0&&partialCount<=256&&ns>0&&ns<=256,"Invalid Roland S-7xx object counts");size_t offset=audioBase;static constexpr unsigned rates[]={48000,44100,24000,22050,30000,15000};for(unsigned i=0;i<ns;++i){auto p=wave(i);Wave a;unsigned count=u16(disk,0xe00+i*2);require(count>0&&count==u16(disk,p+42),"Invalid Roland S-7xx cluster count");a.offset=offset;a.bytes=size_t(count)*cluster;offset+=a.bytes;a.start=u32(disk,p+16)>>8;a.loop=u32(disk,p+20)>>8;a.loopEnd=u32(disk,p+24)>>8;a.mode=disk[p+36];a.end=(a.mode==1||a.mode==3)?u32(disk,p+32)>>8:a.loopEnd;unsigned opt=disk[p+44]&15;a.rate=opt<6?rates[opt]:0;a.root=disk[p+45];a.available=a.offset<=disk.size()&&a.bytes<=disk.size()-a.offset&&a.start<=a.end&&size_t(a.end)<a.bytes/2&&a.rate&&a.root<=127&&a.mode<=6;waves.push_back(a);}require((offset-audioBase)/cluster==u16(disk,0x110),"Roland S-7xx total cluster count mismatch");for(unsigned i=0;i<np;++i){auto n=label(patch(i));if(n.empty())continue;if(!complete(i)){missing.insert(n);continue;}Address a{0,int(disk[patch(i)+16])};if(a.second>127||patches.count(a))a.second=int(i);require(a.second<=127&&!patches.count(a),"Duplicate Roland S-7xx program");patches.emplace(a,int(i));}require(!patches.empty(),"No complete Roland S-7xx patches on this disk; companion floppy required");}
+    std::map<Address,std::string> catalog()const{std::map<Address,std::string> out;for(auto a:patches)out.emplace(a.first,label(patch(unsigned(a.second))));return out;}
+    SourceImport one(Address a){SourceImport r;auto p=patch(unsigned(patches.at(a)));r.project.name=label(p);r.project.format=Format::sf2;r.warnings.insert("Experimental Roland S-7xx: TVA timing, pan and tuning scaling approximated; stereo sides represented as separate mono zones; release loops, alternating loops, velocity fades, filters, LFO, performance effects and one-shot not fully represented");for(auto& x:missing)r.warnings.insert("Roland S-7xx patch omitted (missing sample or companion floppy): "+x);std::map<unsigned,int> ids;for(unsigned k=0;k<88;){auto id=disk[p+32+k];unsigned hi=k;while(hi+1<88&&disk[p+32+hi+1]==id)++hi;if(id!=255){auto q=partial(id);for(unsigned slot=0;slot<4;++slot){auto s=q+16+slot*16;unsigned w=u16(disk,s);if(w==65535||disk[s+3]==0)continue;auto z=sampleZone(w,r,ids);z.low=int(k+21);z.high=int(hi+21);z.lowVel=std::max(1,int(disk[s+7]));z.highVel=std::min(127,int(disk[s+9]));if(z.lowVel>z.highVel)continue;z.keyTrack=int(disk[s+2])*100/8;z.pitch=1200*sb(disk[p+24])+100*(sb(disk[p+25])+sb(disk[q+45])+sb(disk[s+5]))+sb(disk[p+26])+sb(disk[q+46])+sb(disk[s+6]);z.pan=int(std::round((sb(disk[p+18])+sb(disk[q+44])+sb(disk[s+4]))*100.0/32));z.level=gain(disk[p+19])+gain(disk[q+30])+gain(disk[s+3]);z.ampAttack=timeMs(disk[q+103]);z.ampDecay=timeMs(disk[q+104])+timeMs(disk[q+105]);z.ampSustain=int(std::round(std::min(127u,unsigned(disk[q+101]))*100.0/127));z.ampRelease=std::max(5,timeMs(disk[q+106]));if(waves[w].mode==2||waves[w].mode==5)z.ampRelease=std::max(z.ampRelease,int(1000ull*(waves[w].end-waves[w].start+1)/waves[w].rate));fitImportedZone(r,z);r.project.zones.push_back(z);}}k=hi+1;}require(!r.project.zones.empty(),"No playable Roland S-7xx zones");r.project.validate(true);return r;}
+    LibraryImport all(){Library p;std::set<std::string> warnings;for(auto& item:patches){auto r=one(item.first);warnings.insert(r.warnings.begin(),r.warnings.end());p.emplace(item.first,std::move(r.project));}return finishLibraryImport(std::move(p),std::move(warnings));}
+};
+}

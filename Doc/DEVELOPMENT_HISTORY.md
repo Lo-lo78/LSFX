@@ -293,3 +293,7 @@ Experimental Roland S-50/S-550 raw floppy import via separate reader and legacy 
 ## TEST5 – Mirage
 
 0.99.6 TEST5: experimental Mirage import and automatic Program focus after Alt+O.
+
+## TEST6 – Roland S-770
+
+Experimental SYS-772 v2 HD first-floppy reader. Verified nine complete patches on L701_1.OUT and L701_3.OUT; five patches need unavailable companion media. Separate reader, no changes to previous decoders.

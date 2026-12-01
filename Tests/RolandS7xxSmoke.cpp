@@ -1,0 +1,3 @@
+#include "../Source/AkaiImport.h"
+#include <iostream>
+int main(int argc,char** argv){try{for(int i=1;i<argc;++i){auto p=std::filesystem::u8path(argv[i]);auto c=lsfx::instrument::legacyCatalog(p);auto l=lsfx::instrument::importLegacyLibrary(p);if(c.size()!=l.programs.size())return 2;for(auto& x:l.programs){auto s=lsfx::instrument::importLegacyProgram(p,x.first);s.project.validate(true);std::cout<<x.first.second<<" "<<s.project.name<<" "<<s.project.samples.size()<<" samples, "<<s.project.zones.size()<<" zones\n";} }return argc>1?0:2;}catch(std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
