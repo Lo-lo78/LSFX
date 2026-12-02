@@ -79,6 +79,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'execute_process' not in rest and 'vcpkg_find_acquire_program' not in rest
         assert 'ApplyFluidNoteRouting.cmake' in rest and 'set(SOURCE_PATH "${LSFX_PATCHED_SOURCE_PATH}")' in rest
         assert (overlay / 'ApplyFluidNoteRouting.cmake').is_file()
+        assert (overlay / 'ApplyFluidVoiceFilter.cmake').is_file()
+        assert (overlay / 'LSFXVoiceLowPass.h').is_file()
+        assert 'lsfx_apply_voice_filter' in rest
+        # This fixture contains only note-routing hunk contexts. Test that patch
+        # separately; the voice patch has its own anchor fixture below.
+        rest = '\n'.join(line for line in rest.splitlines() if 'ApplyFluidVoiceFilter.cmake' not in line and 'lsfx_apply_voice_filter(' not in line) + '\n' 
         cmake_exe = shutil.which('cmake')
         assert cmake_exe
         def run_cmake(code, success=True):
@@ -120,3 +126,42 @@ with tempfile.TemporaryDirectory() as tmp:
             run_cmake(f'include("{(overlay / "ApplyFluidNoteRouting.cmake").as_posix()}")\nlsfx_apply_note_routing("{broken.as_posix()}")\n', success=False)
             assert snapshot(broken) == before, 'failed native patch modified files'
 print('PASS: native CMake with empty PATH, LF/CRLF, changed context, paths with spaces, Python reference equality, repeat, missing/duplicate anchor, two supported versions, unmodified shared extraction, unsupported version rejection')
+
+# Exercise the new patch scripts against small independent anchor fixtures.
+# Full upstream source compilation remains a separate CI check.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    project = TOOLS.parent
+    common = project / 'Source/LSFXVoiceLowPass.h'
+    for engine, script, fixture_map, call, markers in [
+        ('fluid', TOOLS/'ApplyFluidVoiceFilter.cmake', {
+            'src/rvoice/fluid_iir_filter.h': ('h',),
+            'src/rvoice/fluid_iir_filter.c': ('c',),
+            'src/synth/fluid_voice.c': ('v',),
+            'src/rvoice/fluid_iir_filter_impl.cpp': ('cpp',),
+        }, 'lsfx_apply_voice_filter', ['lsfx_fluid_set_voice_filter_context', 'lsfx_fluid_iir_set_channel']),
+        ('sfizz', project/'cmake/PatchSfizzVoiceFilter.cmake', {
+            'src/sfizz/FilterPool.h': ('h',),
+            'src/sfizz/Voice.cpp': ('v',),
+        }, 'lsfx_patch_sfizz_voice', ['lsfx_sfizz_set_voice_filter_context','lsfxFilter(buffer, true)'])
+    ]:
+        patch = script.read_text()
+        for crlf in (False, True):
+            root = tmp / f'{engine} fixture {crlf}'
+            for path, variables in fixture_map.items():
+                anchors = [needle for var, needle in re.findall(r'lsfx_voice_replace\((\w+) \[=\[(.*?)\]=\]', patch, re.S) if var in variables]
+                assert anchors
+                file = root/path; file.parent.mkdir(parents=True,exist_ok=True)
+                data = '\n// unrelated fixture content\n'.join(anchors)+'\n'
+                file.write_bytes(data.replace('\n','\r\n' if crlf else '\n').encode())
+            script_file=tmp/'voice.cmake'
+            script_file.write_text(f'cmake_minimum_required(VERSION 3.22)\ninclude("{script.as_posix()}")\n{call}("{root.as_posix()}" "{common.as_posix()}")\n')
+            result=subprocess.run([shutil.which('cmake'),'-P',str(script_file)],capture_output=True,text=True)
+            assert result.returncode==0,result.stdout+result.stderr
+            all_text='\n'.join(p.read_text() for p in root.rglob('*') if p.is_file())
+            for marker in markers: assert marker in all_text
+            if engine=='sfizz':
+                first=snapshot(root)
+                result=subprocess.run([shutil.which('cmake'),'-P',str(script_file)],capture_output=True,text=True)
+                assert result.returncode==0 and snapshot(root)==first,result.stderr
+print('PASS: new FluidSynth and sfizz voice-filter anchored patch installers (LF/CRLF fixtures)')

@@ -51,3 +51,5 @@ The read-only native parser uses the documented S900 filesystem, sample header, 
 Roland S-7xx TEST6 parameter layout reference: smpl-extract 0.3.0, Copyright (c) 2021-present Counselor Chip, MIT license. See Doc/smpl-extract-MIT-LICENSE.txt. No Python runtime dependency is introduced.
 
 TEST13/TEST14 adapt the low-pass and high-pass RBJ filter topology and resonance mappings from the supplied LJuno-116 0.99.69 SynthEngine.cpp (AGPL-3.0-or-later); see Doc/LJuno-116-LICENSE.md.
+
+TEST15 patches FluidSynth 2.6.2/2.6.3 and sfizz 1.2.3 at their voice filter stages using Tools/ApplyFluidVoiceFilter.cmake, cmake/PatchSfizzVoiceFilter.cmake and Source/LSFXVoiceLowPass.h. The LJuno-derived kernel remains covered by the project AGPL attribution; upstream sources retain their respective licences. Include these files with corresponding source when distributing binaries.

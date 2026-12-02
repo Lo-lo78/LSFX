@@ -184,6 +184,24 @@ void testChannelEQ(const juce::File& source,bool sfz) {
     restored.initializeInstance();waitReady(restored,false);require(restored.eqValue(0,lsfx::eqLowGain)==0&&restored.eqValue(0,lsfx::eqLowType)==0,"initialize resets EQ");
     std::cout<<"PASS: "<<(sfz?"SFZ":"SF2")<<" channel EQ, independence, routing, bypass and state\n";
 }
+// A filter envelope must move the replacement even when the channel knob is stationary.
+void testSfzVoiceFilterEnvelope(const juce::File& original) {
+    const auto file=original.getSiblingFile("lsfx-filter-envelope-smoke.sfz");
+    require(file.replaceWithText(original.loadFileAsString()+" cutoff=60 fil_type=lpf_2p fileg_attack=0.25 fileg_depth=7200 fileg_decay=0.05 fileg_sustain=100 fileg_release=0.1\n"),"write filter-envelope fixture");
+    for(int mode:{0,1,2}) {
+        Processor p;p.prepareToPlay(44100,256);p.loadFile(file);waitReady(p);
+        setChoice(p.effectsParameter(),0);setChoice(p.midiFXParameter(),0);
+        setChoice(p.routeParameter(0),1);
+        auto& type=p.synthFilterParameter(0,lsfx::synthFilterType);type.setValueNotifyingHost(type.convertTo0to1(float(mode)));
+        juce::MidiBuffer midi;midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(100)),0);
+        const auto early=render(p,midi,4);
+        render(p,midi,64);const auto late=render(p,midi,8);
+        require(late[1]>1e-4f&&late[1]>early[1]*3.f,"native envelope must open selected voice LP");
+        midi.addEvent(juce::MidiMessage::noteOff(1,60),0);render(p,midi,4);
+    }
+    file.deleteFile();
+    std::cout<<"PASS: SFZ filter envelope drives native and both LJuno voice slopes\n";
+}
 // Optional LJuno filter must process only the chosen channel and retain its settings.
 void testSynthFilter(const juce::File& source,bool sfz) {
     Processor p;p.prepareToPlay(44100,256);p.loadFile(source);waitReady(p);
@@ -195,12 +213,21 @@ void testSynthFilter(const juce::File& source,bool sfz) {
     juce::MidiBuffer midi;midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(100)),0);midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);
     render(p,midi,24);const auto dry=render(p,midi,8);
     require(dry[1]>1e-5f&&dry[2]>1e-5f,"two channels for synth filter");
-    setFilter(p,0,lsfx::synthFilterCutoff,80);setFilter(p,0,lsfx::synthFilterType,1);
+    setFilter(p,0,lsfx::synthFilterCutoff,.11f);setFilter(p,0,lsfx::synthFilterType,1);
     render(p,midi,16);const auto low12=render(p,midi,8);
     require(low12[1]<dry[1]*.3f&&low12[1]>1e-8f,"LJuno 12 dB low pass");
     require(low12[2]>dry[2]*.94f&&low12[2]<dry[2]*1.06f,"synth filter independent channel");
     setFilter(p,0,lsfx::synthFilterType,2);render(p,midi,16);const auto low24=render(p,midi,8);
     require(low24[1]<low12[1]*.3f&&low24[0]<1e-5f,"LJuno 24 dB and no Main leakage");
+    // For the unfiltered SFZ fixture, standard brightness must affect the replacement
+    // without touching the other channel. SF2 may define its own CC74 modulation.
+    if(sfz){
+        setFilter(p,0,lsfx::synthFilterType,1);setFilter(p,0,lsfx::synthFilterCutoff,.59f);
+        midi.addEvent(juce::MidiMessage::controllerEvent(1,74,64),0);render(p,midi,8);const auto open=render(p,midi,8);
+        midi.addEvent(juce::MidiMessage::controllerEvent(1,74,0),0);render(p,midi,8);const auto closed=render(p,midi,8);
+        require(closed[1]<open[1]*.4f&&closed[2]>open[2]*.94f&&closed[2]<open[2]*1.06f,"voice LP MIDI brightness and channel isolation");
+        midi.addEvent(juce::MidiMessage::controllerEvent(1,74,64),0);render(p,midi,4);setFilter(p,0,lsfx::synthFilterCutoff,.11f);
+    }
     setFilter(p,0,lsfx::synthFilterType,0);render(p,midi,8);const auto native=render(p,midi,8);
     require(native[1]>dry[1]*.94f&&native[1]<dry[1]*1.06f,"native filter bypass");
     setFilter(p,0,lsfx::synthFilterHpCutoff,100);
@@ -213,7 +240,7 @@ void testSynthFilter(const juce::File& source,bool sfz) {
     setFilter(p,0,lsfx::synthFilterType,2);setFilter(p,0,lsfx::synthFilterResonance,25);
     juce::MemoryBlock state;p.getStateInformation(state);
     Processor restored;restored.prepareToPlay(44100,256);restored.setStateInformation(state.getData(),int(state.getSize()));waitReady(restored);
-    require(restored.synthFilterValue(0,lsfx::synthFilterType)==2&&restored.synthFilterValue(0,lsfx::synthFilterCutoff)==80&&restored.synthFilterValue(0,lsfx::synthFilterResonance)==25&&restored.synthFilterValue(1,lsfx::synthFilterType)==0,"synth filter state persisted independently");
+    require(restored.synthFilterValue(0,lsfx::synthFilterType)==2&&std::abs(restored.synthFilterValue(0,lsfx::synthFilterCutoff)-.11f)<.0001f&&restored.synthFilterValue(0,lsfx::synthFilterResonance)==25&&restored.synthFilterValue(1,lsfx::synthFilterType)==0,"synth filter state persisted independently");
     require(restored.synthFilterValue(0,lsfx::synthFilterHpCutoff)==45&&restored.synthFilterValue(0,lsfx::synthFilterHpResonance)==30&&restored.synthFilterValue(1,lsfx::synthFilterHpCutoff)==0,"HP state persisted independently");
     restored.initializeInstance();waitReady(restored,false);require(restored.synthFilterValue(0,lsfx::synthFilterType)==0&&restored.synthFilterValue(0,lsfx::synthFilterHpCutoff)==0&&restored.synthFilterValue(0,lsfx::synthFilterHpResonance)==0,"initialize resets synth filters");
     std::cout<<"PASS: "<<(sfz?"SFZ":"SF2")<<" synth filter response, independence, native bypass and state\n";
@@ -630,7 +657,7 @@ int main(int argc,char** argv) {
         testMidiReset(sf2,one);
         testQuickMixer(sf2,one);
         testExtendedReverb(sf2);
-        testChannelCompression(one,true);testChannelEQ(one,true);testSynthFilter(one,true);testLastSfzOutput(one);
+        testChannelCompression(one,true);testChannelEQ(one,true);testSynthFilter(one,true);testSfzVoiceFilterEnvelope(one);testLastSfzOutput(one);
         if constexpr(sf2MultiOutput) {testChannelCompression(sf2,false);testChannelEQ(sf2,false);testSynthFilter(sf2,false);testAllSf2Outputs(sf2);testNoteRouting(sf2);}
     } catch(const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

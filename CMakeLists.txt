@@ -21,6 +21,8 @@ set(ENABLE_LTO OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(sfizz GIT_REPOSITORY https://github.com/sfztools/sfizz.git GIT_TAG 1.2.3 GIT_SHALLOW TRUE GIT_SUBMODULES_RECURSE TRUE
     PATCH_COMMAND "${CMAKE_COMMAND}" "-DSFIZZ_SOURCE_DIR=<SOURCE_DIR>" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchSfizz.cmake")
 FetchContent_MakeAvailable(sfizz)
+include(cmake/PatchSfizzVoiceFilter.cmake)
+lsfx_patch_sfizz_voice("${sfizz_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/Source/LSFXVoiceLowPass.h")
 # Also normalize the actual targets, including nested bundled dependencies,
 # in case a vendor overrides the inherited runtime setting.
 if(MSVC)

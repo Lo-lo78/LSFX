@@ -31,6 +31,8 @@ for name in ('fluidsynth-vla-size.patch', 'fluidsynth-note-routing.patch', 'Appl
     item = Path(__file__).with_name(name)
     (target / name).write_bytes(item.read_text(encoding='utf-8-sig').encode('utf-8'))
 (target / "ApplyFluidNoteRouting.cmake").write_text(generate(), encoding="utf-8")
+shutil.copyfile(Path(__file__).with_name("ApplyFluidVoiceFilter.cmake"), target / "ApplyFluidVoiceFilter.cmake")
+shutil.copyfile(Path(__file__).parent.parent / "Source" / "LSFXVoiceLowPass.h", target / "LSFXVoiceLowPass.h")
 patches = [target / 'fluidsynth-vla-size.patch']
 portfile = target / 'portfile.cmake'
 text = portfile.read_text(encoding='utf-8-sig')
@@ -51,6 +53,8 @@ file(COPY "${SOURCE_PATH}/" DESTINATION "${LSFX_PATCHED_SOURCE_PATH}")
 # Apply directly in the current CMake process, without launching Python.
 include("${CURRENT_PORT_DIR}/ApplyFluidNoteRouting.cmake")
 lsfx_apply_note_routing("${LSFX_PATCHED_SOURCE_PATH}")
+include("${CURRENT_PORT_DIR}/ApplyFluidVoiceFilter.cmake")
+lsfx_apply_voice_filter("${LSFX_PATCHED_SOURCE_PATH}" "${CURRENT_PORT_DIR}/LSFXVoiceLowPass.h")
 set(SOURCE_PATH "${LSFX_PATCHED_SOURCE_PATH}")
 '''
 text = text[:match.end()] + '\n' + extra + text[match.end():]

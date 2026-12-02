@@ -463,3 +463,15 @@ The TEST7 Windows VST3 compiled successfully; the quick mixer state assertion in
 - HybridProcessorSmoke: SF2/SFZ HP-only attenuation on a routed channel with Native LP, other channel unaffected, zero-cutoff bypass even with resonance, state round trip and initialization. Windows/JUCE integration not run locally.
 - Manual REAPER/NVDA: Alt+L search LJuno HP cutoff / resonance. At zero verify unchanged sound and no HP processing, increase cutoff with Native/12/24 LP, test Backspace, automation, reopen state, and compare RT CPU with TEST13.
 - Eleven other standalone regression executables also completed successfully (compressor, EQ, output stage, Keyboard, incremental search, grid navigation, note groups, SF2 trim, MIDI effects, deferred MIDI, virtual program map). No host RT CPU measurement.
+
+## 0.99.6 TEST15 – voice-level LJuno LP
+
+Local checks: standalone ChannelSynthFilterTest (GCC C++17 -O3) passed, including per-voice kernel matching the earlier LJuno coefficients at constant cutoff, independent voice states, modulation ramps, stereo, MIDI fallback, sample rates 22.05–192 kHz and native bypass. FluidNotePatchTest passed, including LF/CRLF synthetic anchor fixtures for the new dependency patches. Shortcut current-row static verification passed. Synthetic fixtures validate patch mechanics, not the upstream build.
+
+Windows CI must compile the patched FluidSynth and sfizz versions, run existing HybridProcessorSmoke tests and the added SFZ brightness and filter-envelope tests. Manual REAPER: compare Native against TEST14 with HP at zero, change LJuno 12/24 during sustained notes, play staggered chords with a long filter ADSR, change cutoff/resonance and send CC74/71, note-off/sustain, two simultaneous MIDI channels and split routes. Try a filtered SF2, an unfiltered SFZ, a filtered SFZ, and a converted sampler program. Check RT CPU with Native, 12 and 24 at 1/8/32 voices and confirm HP at zero is neutral. Filter ADSR integration and CPU measurements have not been executed here.
+
+## TEST16 – LJuno cutoff calibration
+
+Standalone ChannelSynthFilterTest checks all 201 control positions against LJuno's exponential formula for each slope and five sample rates, monotonicity, unity multiplier, coefficient ceiling and legacy-Hz conversion. HybridProcessorSmoke uses the new raw values for filtering and persistence. Manual: Alt+L cutoff reads two decimal places, steps by .01, Backspace +1.00; try Native, 12 and 24, CC74/71, filter envelope and save/reopen, with HP unchanged. Windows integration and RT CPU remain to be verified.
+
+Local TEST16: GCC C++17 -O3 ChannelSynthFilterTest passed; FluidNotePatchTest and verify_shortcut_current_row.py passed. These are standalone/synthetic/static checks, not a full upstream dependency build.

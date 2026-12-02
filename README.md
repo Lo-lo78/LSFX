@@ -1,4 +1,8 @@
-# LSFX 0.99.6 TEST14
+# LSFX 0.99.6 TEST16
+
+TEST16: Original LJuno exponential LP cutoff control, -1.00 to +1.00, step 0.01.
+
+TEST15: Per-voice LJuno LP replacement with native modulation and MIDI; independent HP unchanged.
 
 TEST14: Independent LJuno 12 dB/oct high-pass filter per MIDI channel, zero-cutoff bypass.
 
@@ -157,7 +161,7 @@ CPU: zero-gain bands and bypassed channels do not execute filter sample loops. C
 - Reduced mixer work: cached fader conversion, vectorized stationary SFZ gains and summing, direct single-pair SF2 mixer path, route-send update only on changes/events, peak scans only when needed for sleep, division-free stereo delay wrap. No new audio parameter IDs or DSP quality reductions.
 - Alt+S Status reports per-channel SFZ voice counts, deferred slot note-ons, recovered short MIDI events and dropped engine-swap blocks. These help distinguish voice stealing, source loading, and lock contention. Full REAPER RT CPU and SFZ streaming/voice behaviour still require a Windows session.
 
-## TEST13 – LJuno channel low-pass filter
+## TEST13 – LJuno channel low-pass filter (historical; superseded by TEST15)
 
 Alt+L exposes Filter type (Native (original), LJuno low pass 12 dB/oct, LJuno low pass 24 dB/oct), LJuno filter cutoff (20–20000 Hz; default 18000 Hz, effective maximum 45% of sample rate), and LJuno filter resonance (0–100%, default 0). Each MIDI channel has independent settings, host automation, Backspace defaults and LSFX/host state persistence. The original filter cutoff/resonance offsets and SFZ region filters are unchanged. The new selector enables an optional stereo post-voice filter, not a replacement of individual sample-voice filters or their modulation. In the regular multigroup build it works on SF2 and converted instruments, including split note routes, and SFZ; the stereo recovery build exposes it only for SFZ. The chain is filter, EQ, compressor, output. Native SF2 shared reverb/chorus returns are not filtered.
 
@@ -168,3 +172,13 @@ The low-pass coefficients and Q mapping follow LJuno-116 0.99.69, with two ident
 Alt+L adds LJuno HP cutoff and LJuno HP resonance next to the low-pass controls. Both range from 0 to 100% in 1% steps, default 0. As in LJuno-116 0.99.69, cutoff zero bypasses the HP completely, even with resonance above zero; positive cutoff maps logarithmically from about 20 Hz to 6000 Hz (sample-rate limited). One resonant 12 dB/oct high-pass section uses Q = 0.5 + 7.5 × (resonance / 100)^2. HP is independent of Filter type: Native/12/24 LP can all be used with HP. The chain is native voice filters, optional LJuno LP, optional LJuno HP, channel EQ and compressor. Shared native SF2 reverb/chorus returns are excluded; the stereo recovery build exposes the extra filters only for SFZ.
 
 All 16 channels have independent HP settings, including split SF2 note outputs. Backspace restores zero, host automation and LSFX/REAPER state are supported. Older states default to HP off; new automation parameters are appended after all TEST13 parameters. With HP off no HP sample processing or coefficient calculation occurs. Toggling HP resets only HP filter history and does not reset a running LP.
+
+## TEST15 – Voice-level low-pass replacement
+
+Native remains the untouched default. LJuno 12/24 dB/oct replace the native LP at the individual sample-voice stage in FluidSynth and sfizz; the TEST13/14 post-mix LP is no longer applied. Original filter-envelope depth, LFO, key/velocity tracking and existing MIDI filter modulators feed the replacement; the amplitude ADSR retains its existing role. In TEST15 cutoff 18000 Hz was neutral; TEST16 replaces the linear Hz knob with the original LJuno exponential control (see below). The resonance knob adds to the instrument's existing resonance, with Q limited to 12. CC74 brightness and CC71 resonance get a channel-local fallback only when not mapped to the native filter. CC64, note-off and voice lifecycle are unchanged. No filter sweep is invented when a patch has no filter envelope depth. For SFZ with several filters, the first filter drives the selected replacement and the original chain is skipped; region EQ is retained. The independent HP is still post-voice, zero bypass, then EQ and compression. SF2 native effect sends now receive the per-voice LP output.
+
+All existing parameter IDs and stored numeric values remain unchanged, but TEST13/14 patches using the optional LP may sound different by design. The private dependency patches require a clean rebuild; Native performs no new sample filtering. Alternate modes have per-voice cost, proportional to polyphony, especially 24 dB. The dependency integration and real-time CPU require Windows CI and REAPER verification.
+
+## TEST16 – Original LJuno LP cutoff scale
+
+Alt+L: LJuno filter cutoff ranges from -1.00 to +1.00, step 0.01, default and Backspace +1.00, without a Hz suffix. The original LJuno base law is 40 × (min(18000, 0.45 × sample rate) / 40)^control, with a 20 Hz pre-modulation floor in 24 dB mode and final coefficient bounds 20 Hz to 45% of Nyquist (as in LJuno). This curve scales the original modulated cutoff of each sample voice relative to its +1.00 value. Unfiltered SFZ voices use the LJuno reference maximum as their base. Native mode and independent HP are unchanged. Existing saved Hz cutoff settings are approximately converted at load using the 18 kHz reference; the cutoff automation ID remains unchanged but older normalized automation requires remapping. The scale multiplier is recalculated only for changed controls, modes or sample rate.

@@ -7,14 +7,14 @@
 namespace lsfx {
 // LJuno-116 0.99.69 SynthEngine::makeLowPass and lowPassSlope topology:
 // RBJ low-pass, Q = 0.5 + 11.5 * resonance^2; two identical sections for 24 dB.
-// LSFX adaptation: post-voice stereo channel filter with absolute Hz, double
-// precision transposed direct form II and independently routed stereo states.
-// Native sampler filters remain in the instrument, including its modulation.
+// TEST13/14 channel LP implementation is retained for standalone DSP comparison.
+// Since TEST15 the playback path uses LSFXVoiceLowPass.h for per-voice LP;
+// only the independent channel HP is enabled here in the processor.
 enum SynthFilterParam { synthFilterType, synthFilterCutoff, synthFilterResonance, synthFilterHpCutoff, synthFilterHpResonance, synthFilterCount };
 struct SynthFilterSpec { const char* key; const char* name; float lo,hi,step,initial; const char* unit; };
 inline constexpr SynthFilterSpec synthFilterSpecs[] = {
     {"type","Filter type",0,2,1,0,""},
-    {"cutoff","LJuno filter cutoff",20,20000,1,18000," Hz"},
+    {"cutoff","LJuno filter cutoff",-1,1,.01f,1,""},
     {"resonance","LJuno filter resonance",0,100,1,0," %"},
     {"hpCutoff","LJuno HP cutoff",0,100,1,0," %"},
     {"hpResonance","LJuno HP resonance",0,100,1,0," %"}
