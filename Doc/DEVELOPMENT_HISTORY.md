@@ -1,5 +1,9 @@
 # LSFX development history (historical TEST builds, not current instructions)
 
+## 0.99.6 — 2 December 2026
+
+Promotes TEST16 to stable release packaging; see [0.99.6 release notes](RELEASE_NOTES_0.99.6.md). TEST13/14 used an intermediate post-mix LP design, replaced by per-voice LP in TEST15 and the original exponential cutoff scale in TEST16. The HP remains a separate channel filter.
+
 ## 0.99.5 — 30 November 2026
 
 Includes the four independent Keyboard themes and 66 contextual shortcut assignments, with corrected shortcut current-row accessibility and main Tab order. About and both guides updated.

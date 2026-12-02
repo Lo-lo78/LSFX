@@ -172,7 +172,7 @@ jobs:
             New-Item -ItemType Directory -Force package,package/ThirdParty,package/Doc | Out-Null
             Copy-Item -Recurse $bundle package/
             Copy-Item README.md,THIRD_PARTY.md,TESTING.md,LICENSE.md package/
-            Copy-Item Doc/LSFX-Guide-EN.html,Doc/LSFX-Guida-IT.html,Doc/DEVELOPMENT_HISTORY.md,Doc/TEST57-README-archive.md,Doc/LJuno-116-LICENSE.md package/Doc/
+            Copy-Item Doc/LSFX-Guide-EN.html,Doc/LSFX-Guida-IT.html,Doc/RELEASE_NOTES_0.99.6.md,Doc/DEVELOPMENT_HISTORY.md,Doc/TEST57-README-archive.md,Doc/LJuno-116-LICENSE.md package/Doc/
             Copy-Item Tools/fluidsynth-vla-size.patch,Tools/fluidsynth-note-routing.patch,Tools/ApplyFluidNoteRouting.py,Tools/GenerateFluidNoteRoutingCmake.py,Tools/PrepareFluidSynthOverlay.py,Tools/ApplyFluidVoiceFilter.cmake,cmake/PatchSfizzVoiceFilter.cmake,Source/LSFXVoiceLowPass.h package/ThirdParty/
             Copy-Item Doc/LJuno-116-LICENSE.md package/ThirdParty/LJuno-116-LICENSE.md
             Copy-Item build/_deps/juce-src/LICENSE.md package/ThirdParty/JUCE-LICENSE.md

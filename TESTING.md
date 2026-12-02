@@ -1,3 +1,9 @@
+# 0.99.6 — Release verification (2 December 2026)
+
+- Release promotes TEST16; no DSP, routing, import or state logic changed. User confirmed the TEST16 low-pass behaviour during MIDI playback. Build and verify the standard Windows x64 package `LSFX.0.99.6.Windows.x64.VST3.zip`; confirm About version/date, both guides and release notes are included.
+- Local release verification: 12 standalone C++17 tests rebuilt and passed (ChannelSynthFilter, ChannelEQ, ChannelCompressor, GridNavigation, ParameterKeyboardTheme, DeferredMidi, MidiEffects, NoteRouteGroups, OutputStage, SF2ChannelTrim, VirtualProgramMap and IncrementalParameterSearch); the shortcut current-row static check and HTML internal-link checks passed. Only About text changed in the C++ source.
+- Re-run the existing CI tests and the TEST12–16 host checks below. Check Native/12/24 LP, CC74/71, filter envelopes, HP zero bypass, EQ, compressor, SFZ multi-channel playback and actual RT CPU. Check shared shortcuts, repeated Keyboard speech and Alt+L context announcements with NVDA. Imported image formats remain experimental.
+
 # 0.99.5 — Release verification (30 November 2026)
 
 - Verify About and package version, NVDA+Up on the selected shortcut row, and main Tab order (Edit Shortcuts then About). Repeat the Keyboard and shortcut checks below.
