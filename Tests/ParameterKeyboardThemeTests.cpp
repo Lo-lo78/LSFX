@@ -12,6 +12,7 @@ int main()
         check (keyOffset (keys[i]) == i);
         if (keys[i] >= 'A' && keys[i] <= 'Z') check (keyOffset (keys[i] + 'a' - 'A') == i);
         check (keyTarget (0, i, 60) == i);
+        check (keyTarget (i, i, 60) == i); // repeat selected position: still valid
         check (keyTarget (36, i, 60) == (i < 24 ? 36 + i : -1));
     }
     check (keyOffset (' ') == -1 && keyOffset (0x10000) == -1);

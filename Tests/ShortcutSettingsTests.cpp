@@ -18,8 +18,9 @@ int main(){
         for(int scope:{mainScope,gridScope}) {
             check(local.assigned(up,scope)==indexOf("mainPrevChannel"));
             check(local.assigned(down,scope)==indexOf("mainNextChannel"));
-            check(local.assigned({'M',0},scope)==indexOf("channelMute"));
-            check(local.assigned({'S',0},scope)==indexOf("channelSolo"));
+            check(local.assigned({'M',shift},scope)==indexOf("channelMute"));
+            check(local.assigned({'S',shift},scope)==indexOf("channelSolo"));
+            check(local.assigned({'M',0},scope)<0&&local.assigned({'S',0},scope)<0);
             check(local.assigned({'+',0},scope)==indexOf("masterGainUp"));
             check(local.assigned({'-',0},scope)==indexOf("masterGainDown"));
             check(local.assigned({K::leftKey,ctrl},scope)==indexOf("channelPanLeft"));
@@ -52,8 +53,18 @@ int main(){
         check(local.change(indexOf("gridNextBank"),disabledChord).isEmpty());
         for(int scope:{mainScope,gridScope}) check(!local.translate(toKey(bankDown),scope,output));
         check(local.change(indexOf("channelMute"),{'X',0}).isEmpty());
-        check(local.translate(toKey({'X',0}),mainScope,output)&&fromKey(output)==Chord{'M',0});
-        check(local.translate(toKey({'X',0}),gridScope,output)&&fromKey(output)==Chord{'M',0});
+        check(local.translate(toKey({'X',0}),mainScope,output)&&fromKey(output)==Chord{'M',shift});
+        check(local.translate(toKey({'X',0}),gridScope,output)&&fromKey(output)==Chord{'M',shift});
+        check(local.change(indexOf("channelSolo"),{'Q',shift}).isEmpty());
+        check(local.change(indexOf("channelMute"),{'S',shift}).isEmpty());
+        for(int scope:{mainScope,gridScope}) {
+            check(local.translate(toKey({'S',shift}),scope,output)&&fromKey(output)==Chord{'M',shift});
+            check(local.translate(toKey({'Q',shift}),scope,output)&&fromKey(output)==Chord{'S',shift});
+        }
+        check(local.change(indexOf("channelMute"),{K::leftKey,alt|shift}).isEmpty());
+        check(local.change(indexOf("channelMute"),{K::F4Key,alt}).isNotEmpty());
+        check(local.change(indexOf("channelMute"),{K::tabKey,shift}).isNotEmpty());
+        check(local.change(indexOf("channelMute"),{'C',ctrl}).isNotEmpty());
         check(fromKey(K(K::numberPadAdd,juce::ModifierKeys(),'+'))==Chord{'+',0});
         check(fromKey(K('=',juce::ModifierKeys(shift),'+'))==Chord{'+',0});
     }
@@ -113,7 +124,21 @@ int main(){
         check(migrated.get("gridPrevProgram")==disabledChord);
         file.deleteFile();
     }
-    // TEST8 version-2 preferences retain their stable IDs, custom keys and disabled commands.
+    // TEST11 saved defaults migrate to Shift without resetting custom assignments.
+    {
+        juce::XmlElement old("SHORTCUTS");old.setAttribute("version",2);
+        auto add=[&](const char* id,Chord c){auto* key=old.createNewChildElement("KEY");key->setAttribute("id",id);key->setAttribute("code",c.code);key->setAttribute("mods",c.mods);};
+        add("channelMute",{'M',0});add("channelSolo",{'S',0});add("gridPrevProgram",{'H',alt});
+        check(file.replaceWithText(old.toString()));
+        auto migrated=Settings::load(file);
+        check(migrated.get("channelMute")==Chord{'M',shift});
+        check(migrated.get("channelSolo")==Chord{'S',shift});
+        check(migrated.get("gridPrevProgram")==Chord{'H',alt});
+        check(migrated.save(file));auto restored=Settings::load(file);
+        check(restored.get("channelMute")==Chord{'M',shift});
+        check(restored.get("channelSolo")==Chord{'S',shift});file.deleteFile();
+    }
+    // Current version-3 preferences retain stable IDs, custom keys and disabled commands.
     {
         Settings prior;
         check(prior.change(indexOf("gridPrevProgram"),{'H',alt}).isEmpty());

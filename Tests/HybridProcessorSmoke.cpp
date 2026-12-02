@@ -508,15 +508,22 @@ int main(int argc,char** argv) {
         p.allOff(); render(p,midi,12);
         // Select a second instance of the same SFZ. The worker must prepare the
         // extra slot without loading on the audio thread or touching the first.
-        p.select(1,0,4); render(p,midi,1);
-        bool duplicateReady=false;
+        p.select(1,0,4);
+        // One note-on, arriving while the new SFZ slot is not yet ready. No
+        // retries of the note-on: the worker activation must recover the key.
+        midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);
+        midi.addEvent(juce::MidiMessage::noteOn(3,60,juce::uint8(100)),0);
+        peak=render(p,midi,1);
+        bool duplicateReady=peak[1]>1e-5f;
         for(int tries=0;tries<100&&!duplicateReady;++tries) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);
             peak=render(p,midi,2); duplicateReady=peak[1]>1e-5f;
-            midi.addEvent(juce::MidiMessage::noteOff(2,60),0); render(p,midi,1);
         }
-        require(duplicateReady,"second channel using same SFZ");
+        require(duplicateReady,"held note recovered on second channel using same SFZ");
+        midi.addEvent(juce::MidiMessage::noteOff(2,60),0);
+        peak=render(p,midi,8);
+        require(peak[2]>1e-5f,"note-off on one SFZ channel must not stop another channel");
+        std::cout<<"PASS: SFZ deferred held note and independent channel release\n";
         p.allOff(); render(p,midi,12);
         midi.addEvent(juce::MidiMessage::noteOn(2,60,juce::uint8(100)),0);
         midi.addEvent(juce::MidiMessage::noteOn(3,60,juce::uint8(100)),0);

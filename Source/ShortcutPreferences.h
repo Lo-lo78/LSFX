@@ -64,8 +64,8 @@ inline const std::array definitions {
     Definition {"channelGainDown", "Main / Parameters: Decrease channel output gain", {K::downKey, ctrl | shift}, mainScope | gridScope},
     Definition {"channelPanLeft", "Main / Parameters: MIDI pan left (CC10)", {K::leftKey, ctrl}, mainScope | gridScope},
     Definition {"channelPanRight", "Main / Parameters: MIDI pan right (CC10)", {K::rightKey, ctrl}, mainScope | gridScope},
-    Definition {"channelMute", "Main / Parameters: Toggle MIDI channel mute", {'M', 0}, mainScope | gridScope},
-    Definition {"channelSolo", "Main / Parameters: Toggle MIDI channel solo", {'S', 0}, mainScope | gridScope},
+    Definition {"channelMute", "Main / Parameters: Toggle MIDI channel mute", {'M', shift}, mainScope | gridScope},
+    Definition {"channelSolo", "Main / Parameters: Toggle MIDI channel solo", {'S', shift}, mainScope | gridScope},
     Definition {"masterGainUp", "Main / Parameters: Increase master output gain", {'+', 0}, mainScope | gridScope},
     Definition {"masterGainDown", "Main / Parameters: Decrease master output gain", {'-', 0}, mainScope | gridScope},
     Definition {"page1", "Instrument: Project and instrument", {K::F1Key, 0}, 2},
@@ -146,14 +146,18 @@ inline bool assignable (Chord chord, int row)
     if (isFunctionKey (chord.code)) return true;
     const bool letter = chord.code >= 'A' && chord.code <= 'Z';
     // Shared mixer commands formerly confined to Main retain their existing
-    // plain-letter customizations. Shift+letter remains available in Keyboard.
+    // plain-letter customizations. Default Mute/Solo now use Shift.
     if(row>=0 && chord.mods==0 && (letter || chord.code=='+' || chord.code=='-')) {
         const auto& def=definitions[static_cast<size_t>(row)];
         if(def.scope==(mainScope|gridScope) && (def.original.mods==0
+            || juce::String(def.id)=="channelMute" || juce::String(def.id)=="channelSolo"
             || juce::String(def.id)=="mainPrevChannel" || juce::String(def.id)=="mainNextChannel")) return true;
     }
-    const bool digit = chord.code >= '0' && chord.code <= '9';
-    if (!(letter || digit) || !(chord.mods & (alt | ctrl | command))) return false;
+    const bool printable = chord.code >= 33 && chord.code <= 126;
+    const bool navigation = chord.code==K::upKey || chord.code==K::downKey || chord.code==K::leftKey || chord.code==K::rightKey
+        || chord.code==K::pageUpKey || chord.code==K::pageDownKey || chord.code==K::homeKey || chord.code==K::endKey;
+    if (navigation && (chord.mods & (alt | ctrl | command))) return true;
+    if (!printable || chord.mods==0) return false;
     // Protect ordinary native text editing.
     if ((chord.mods == ctrl || chord.mods == command || chord.mods == (ctrl | shift)) && letter
         && juce::String ("ACVXYZ").containsChar (static_cast<juce::juce_wchar> (chord.code))) return false;
@@ -223,7 +227,8 @@ public:
         Settings result;
         auto xml = juce::XmlDocument::parse (location);
         if (xml == nullptr || ! xml->hasTagName ("SHORTCUTS")) return result;
-        const bool legacy=xml->getIntAttribute("version",1)<2;
+        const int version=xml->getIntAttribute("version",1);
+        const bool legacy=version<2;
         std::array<bool, definitions.size()> stored{};
         for (auto* child = xml->getFirstChildElement(); child != nullptr; child = child->getNextElement())
         {
@@ -236,6 +241,10 @@ public:
             // navigation to Ctrl+Alt so Ctrl alone selects MIDI in both views.
             if(legacy && ((row==indexOf("gridPrevProgram") && chord==Chord{K::upKey,ctrl})
                        || (row==indexOf("gridNextProgram") && chord==Chord{K::downKey,ctrl}))) continue;
+            // TEST11 saved the old bare M/S defaults explicitly. Migrate only
+            // these defaults; preserve disabled and custom assignments.
+            if(version<3 && ((row==indexOf("channelMute") && chord==Chord{'M',0})
+                         || (row==indexOf("channelSolo") && chord==Chord{'S',0}))) continue;
             if (! assignable (chord, row)) return Settings {};
             result.values[static_cast<size_t> (row)] = chord;
             stored[static_cast<size_t> (row)] = true;
@@ -262,7 +271,7 @@ public:
     bool save (const juce::File& destination = file()) const
     {
         juce::XmlElement xml ("SHORTCUTS");
-        xml.setAttribute("version",2);
+        xml.setAttribute("version",3);
         for (size_t i = 0; i < values.size(); ++i)
         {
             auto* child = xml.createNewChildElement ("KEY");

@@ -55,8 +55,10 @@ struct StereoDelay {
     float tap(const std::vector<float>& line,float delay) const noexcept {
         delay=std::clamp(delay,1.0f,float(line.size()-2)); const int d=int(delay); const float f=delay-d;
         const int n=int(line.size());
-        const float a=d<=valid?line[(head+n-d)%n]:0.0f;
-        const float b=d+1<=valid?line[(head+n-d-1)%n]:0.0f;
+        int ia=head-d;if(ia<0)ia+=n;
+        int ib=ia-1;if(ib<0)ib+=n;
+        const float a=d<=valid?line[ia]:0.0f;
+        const float b=d+1<=valid?line[ib]:0.0f;
         return a+(b-a)*f;
     }
     void process(float inL,float inR,float ms,float depth,float hz,float feedback,bool pingPong,float& wetL,float& wetR) noexcept {

@@ -76,7 +76,7 @@ private:
         else if(!alt&&(key==K::upKey||key==K::downKey||key==K::leftKey||key==K::rightKey||key==K::pageUpKey||key==K::pageDownKey||key==K::homeKey||key==K::endKey||key==K::backspaceKey)){
             if(zone)editZone(key);else if(key!=K::backspaceKey||modColumn==1)editMod(key,true,false);return true;
         }else return false;
-        if(target>=0&&target!=current){if(zone)column=target;else{modRow=target/modColumns();modColumn=target%modColumns();}updateAll();say(*origin,zone?zoneText():modText());}return true;
+        if(target>=0){if(target!=current){if(zone)column=target;else{modRow=target/modColumns();modColumn=target%modColumns();}updateAll();}say(*origin,zone?zoneText():modText());}return true;
     }
     std::function<void(const Project&,int)> previewAction;std::function<juce::String()> statusAction;std::function<void()> panicAction;
     int rawSample=-1;juce::String previousPreviewStatus;

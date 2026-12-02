@@ -7,6 +7,7 @@
 #include "ChannelEQ.h"
 #include "SF2ChannelTrim.h"
 #include "MidiEffects.h"
+#include "DeferredMidi.h"
 #include "ParameterSearchKey.h"
 #include "PresetBrowserMemory.h"
 #include "GridNavigation.h"
@@ -71,7 +72,7 @@ lsfx::sfzexport::Audio decodeSfzExportSample(juce::AudioFormatManager& formats,c
 }
 constexpr int channels = 16;
 constexpr auto lsfxVersion="0.99.6";
-constexpr auto lsfxReleaseDate="1 December 2026";
+constexpr auto lsfxReleaseDate="2 December 2026";
 constexpr auto lsfxProjectUrl="https://github.com/Lo-lo78/LSFX";
 constexpr auto lsfxContactEmail="vmanolo301@gmail.com";
 constexpr auto lsfxLicense="GNU Affero General Public License v3 or later (AGPL-3.0-or-later)";
@@ -213,6 +214,7 @@ struct SfzSlot {
     bool used=false;
     juce::SmoothedValue<float> instrumentGain;
     bool gainPrimed=false;
+    float lastGainDb=0;
     ~SfzSlot() { if(synth) sfizz_free(synth); }
     void stop() {
         sfizz_send_cc(synth,0,64,0); sfizz_send_cc(synth,0,123,0);
@@ -282,6 +284,15 @@ struct Engine {
     std::vector<SfzSource> sfzSources;
     std::array<SfzSlot*,channels> sfzActive{};
     std::array<int,channels> sfzAddress{};
+    // Notes held while the worker prepares another independent sfizz slot.
+    // No heap allocation; cancelled/released keys are never retriggered late.
+    std::array<int,channels> pendingSfzAddress{};
+    std::array<std::array<uint8_t,128>,channels> pendingSfzKeys{};
+    void clearPendingSfz(int ch) noexcept {pendingSfzKeys[ch].fill(0);pendingSfzAddress[ch]=-1;}
+    void deferSfzKey(int ch,int code,int key,int velocity) noexcept {
+        if(pendingSfzAddress[ch]!=code) {clearPendingSfz(ch);pendingSfzAddress[ch]=code;}
+        pendingSfzKeys[ch][key]=static_cast<uint8_t>(velocity);
+    }
     Controls sfzCC=emptyControls();
     std::array<int,channels> resetPrograms{}; // initial addresses, independent of current MIDI state
     uint64_t serial=0;
@@ -295,6 +306,7 @@ struct Engine {
     }
     bool activateSfz(int ch,int code,const Preset* p) {
         if(sfzActive[ch]&&sfzAddress[ch]==code) return true;
+        if(pendingSfzAddress[ch]!=code||!p||p->sfzIndex<0) clearPendingSfz(ch);
         releaseSfz(ch);
         if(!p||p->sfzIndex<0) return true;
         auto& source=sfzSources[static_cast<size_t>(p->sfzIndex)];
@@ -311,6 +323,10 @@ struct Engine {
             }
             slot.used=true;
             for(int cc=1;cc<120;++cc) if(cc!=32&&sfzCC[controlIndex(ch,cc)]!=unset) sfizz_send_cc(slot.synth,0,cc,sfzCC[controlIndex(ch,cc)]);
+            if(pendingSfzAddress[ch]==code&&!(silencedChannels&(1u<<ch))) {
+                for(int key=0;key<128;++key) if(const int velocity=pendingSfzKeys[ch][key]) sfizz_send_note_on(slot.synth,0,key,velocity);
+            }
+            clearPendingSfz(ch);
             return true;
         }
         return false;
@@ -332,6 +348,7 @@ struct Engine {
     std::array<lsfx::ChannelCompressor,channels> compressors;
     std::array<lsfx::ChannelEQ<sf2Groups+1>,channels> equalizers;
     std::array<juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear>,channels> channelGains;
+    std::array<float,channels> lastChannelGainDb{};
     void prepareMixer() {
         for(auto& g:channelGains) { g.reset(rate,0.005); g.setCurrentAndTargetValue(1.0f); }
         for(auto& c:compressors) c.prepare(rate);
@@ -342,7 +359,7 @@ struct Engine {
     int ambienceApplied=0;
     lsfx::StereoDelay reverbDelay, modulation, delay;
     juce::Reverb sfzReverb;
-    void prepareFX() { lastFx.fill(-1); output.prepare(rate); reverbDelay.prepare(rate); modulation.prepare(rate); delay.prepare(rate); sfzReverb.setSampleRate(rate); sfzModulation.prepare(rate); sfzAddress.fill(-1); }
+    void prepareFX() { lastFx.fill(-1); output.prepare(rate); reverbDelay.prepare(rate); modulation.prepare(rate); delay.prepare(rate); sfzReverb.setSampleRate(rate); sfzModulation.prepare(rate); sfzAddress.fill(-1); pendingSfzAddress.fill(-1); }
     void resetFX() { for(auto& e:equalizers) e.reset(); for(auto& c:compressors) c.reset(); output.reset(); reverbDelay.reset(); modulation.reset(); delay.reset(); sfzReverb.reset(); sfzModulation.reset(); quietSamples=0; }
 
     int font = -1;
@@ -375,7 +392,7 @@ public:
     }
     Processor() : AudioProcessor(makeBuses()) {
         auto p = defaults();
-        for (int i=0; i<channels; ++i) { selected[i].store(p[i]); commands[i].store(-1); sfzNeeded[i].store(-1); sfzRetry[i].store(-1); }
+        for (int i=0; i<channels; ++i) { selected[i].store(p[i]); commands[i].store(-1); sfzNeeded[i].store(-1); sfzRetry[i].store(-1); sfzVoiceCounts[i].store(0); }
         addParameter(gain = new juce::AudioParameterFloat({"gain",1}, "Master output gain", juce::NormalisableRange<float>(-60.0f, 6.0f, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
         addParameter(quality = new juce::AudioParameterChoice({"quality",1}, "SF2 interpolation", {"Linear", "Fourth order", "Seventh order"}, 1));
         addParameter(effects = new juce::AudioParameterChoice({"effects",1}, "Effects", {"Off", "Reverb", "Chorus", "Both"}, 0));
@@ -503,7 +520,7 @@ public:
     void previewInstrument(const lsfx::instrument::Project& p,int raw=-1) {panic.store(true);instrumentPreview.update(p,hostRate.load(),raw);}
     void stopInstrumentPreview(){panic.store(true);instrumentPreview.disable();}
     float instrumentGain(int code) {
-        std::lock_guard<std::mutex> audio(engineMutex);
+        std::lock_guard<std::mutex> gains(gainMutex);
         const auto it=instrumentGains.find(code); return it==instrumentGains.end()?0.0f:it->second;
     }
     void setInstrumentGain(int code,float db) {
@@ -512,6 +529,7 @@ public:
         const auto* preset=findPreset(engine->map,code);
         if(!preset||preset->sfzIndex<0) return;
         db=juce::jlimit(sfzGainMin,sfzGainMax,db);
+        std::lock_guard<std::mutex> gains(gainMutex);
         if(std::abs(db)<0.00001f) instrumentGains.erase(code); else instrumentGains[code]=db;
     }
     int uiChannel() const { return editorChannel.load(); }
@@ -641,7 +659,7 @@ public:
     juce::AudioParameterChoice& midiFXParameter() { return *midiFX; }
     juce::AudioParameterChoice& sfzQualityParameter() { return *sfzQuality; }
     juce::RangedAudioParameter& fxParameter(int i) { return *fxParams[i]; }
-    juce::String diagnostic() const { return "Note route pool misses: "+juce::String(noteRouteOverflow.load())+"; Active voices: "+juce::String(activeVoices.load())+"; SF2 idle sleep: "+(sleeping.load()?juce::String("yes"):juce::String("no"))+"; dropped engine-swap blocks: "+juce::String(droppedBlocks.load())+"; MIDI program changes: "+juce::String(programChanges.load())+"; last program change: "+lastProgramText()+"; CH 10 CC7: "+juce::String(getControl(9,7))+"; CH 10 CC11: "+juce::String(getControl(9,11))+"; CH 10 bank/program: "+juce::String(current(9)>>7)+"/"+juce::String(current(9)&127)+"; CH 10 reverb send: "+juce::String(getControl(9,91))+"; CH 10 chorus send: "+juce::String(getControl(9,93))+"; MIDI CC91: "+juce::String(reverbCC.load())+"; MIDI CC93: "+juce::String(chorusCC.load())+"; SysEx received: "+juce::String(sysexCount.load())+"; FX SysEx applied: "+juce::String(fxSysexCount.load()); }
+    juce::String diagnostic() const { juce::String sfzVoices;for(int ch=0;ch<channels;++ch) {const int count=sfzVoiceCounts[ch].load();if(count>0)sfzVoices+=(sfzVoices.isEmpty()?juce::String():juce::String(", "))+juce::String(ch+1)+": "+juce::String(count);} if(sfzVoices.isEmpty())sfzVoices="none"; return "SFZ voices by channel: "+sfzVoices+"; SFZ note-ons deferred while preparing slot: "+juce::String(missedSfzNotes.load())+"; MIDI events recovered after engine lock miss: "+juce::String(replayedMidiEvents.load())+"; Note route pool misses: "+juce::String(noteRouteOverflow.load())+"; Active voices: "+juce::String(activeVoices.load())+"; SF2 idle sleep: "+(sleeping.load()?juce::String("yes"):juce::String("no"))+"; dropped engine-swap blocks: "+juce::String(droppedBlocks.load())+"; MIDI program changes: "+juce::String(programChanges.load())+"; last program change: "+lastProgramText()+"; CH 10 CC7: "+juce::String(getControl(9,7))+"; CH 10 CC11: "+juce::String(getControl(9,11))+"; CH 10 bank/program: "+juce::String(current(9)>>7)+"/"+juce::String(current(9)&127)+"; CH 10 reverb send: "+juce::String(getControl(9,91))+"; CH 10 chorus send: "+juce::String(getControl(9,93))+"; MIDI CC91: "+juce::String(reverbCC.load())+"; MIDI CC93: "+juce::String(chorusCC.load())+"; SysEx received: "+juce::String(sysexCount.load())+"; FX SysEx applied: "+juce::String(fxSysexCount.load()); }
     int getControl(int ch,int id) const {
         const int i=controlIndex(ch,id), pendingValue=controlCommands[i].load();
         return pendingValue==unset?controlValues[i].load():pendingValue;
@@ -660,19 +678,33 @@ public:
         b.clear();
         if(b.getNumSamples()==0) { midi.clear(); return; }
         // Exclusive dry editor audition, also usable when the main map is empty.
-        if(instrumentPreview.render(b,midi))return;
+        if(instrumentPreview.render(b,midi)){deferredMidi.clear();return;}
         // No waiting for disk I/O or for the worker on the audio thread.
         std::unique_lock<std::mutex> lock(engineMutex, std::try_to_lock);
-        if (!lock.owns_lock()) { ++droppedBlocks; for(const auto m:midi) if(m.numBytes>0&&m.data[0]<0xf8) { panic.store(true); break; } midi.clear(); return; }
-        if (clearing.load() || !engine || std::abs(engine->rate-hostRate.load())>0.01 || b.getNumChannels()<2) { activeVoices.store(0); sleeping.store(false); midi.clear(); return; }
+        if (!lock.owns_lock()) {
+            ++droppedBlocks;
+            int lastTime=-1;
+            for(const auto m:midi) if(m.numBytes>0&&m.data[0]<0xf8) {
+                if(!deferredMidi.push(m.data,m.numBytes,lastTime!=m.samplePosition)) {
+                    deferredMidi.clear();panic.store(true);break;
+                }
+                lastTime=m.samplePosition;
+            }
+            midi.clear(); return;
+        }
+        if (clearing.load() || !engine || std::abs(engine->rate-hostRate.load())>0.01 || b.getNumChannels()<2) { deferredMidi.clear();activeVoices.store(0); sleeping.store(false); midi.clear(); return; }
         const unsigned silenced=silentMask();
         const unsigned newlySilenced=silenced & ~engine->silencedChannels;
         engine->silencedChannels=silenced;
         for(int ch=0;ch<channels;++ch) if(newlySilenced & (1u<<ch)) {
+            engine->clearPendingSfz(ch);
             fluid_synth_all_sounds_off(engine->synth,ch);
             if(auto* slot=engine->sfzActive[ch]) sfizz_all_sound_off(slot->synth);
         }
-        for(int ch=0;ch<channels;++ch) engine->channelGains[ch].setTargetValue(juce::Decibels::decibelsToGain(channelGain[ch]->get(),channelGainMin-1.0f));
+        for(int ch=0;ch<channels;++ch) {
+            const float db=channelGain[ch]->get();
+            if(db!=engine->lastChannelGainDb[ch]) {engine->lastChannelGainDb[ch]=db;engine->channelGains[ch].setTargetValue(juce::Decibels::decibelsToGain(db,channelGainMin-1.0f));}
+        }
         for(int ch=0;ch<channels;++ch) {
             auto& comp=engine->compressors[ch];
             const float mix=compressorValue(ch,lsfx::compMix);
@@ -712,7 +744,7 @@ public:
         // Apply before this block's MIDI events, so the new song can send its
         // own Bank Select / Program Change / CCs immediately after the reset.
         const bool midiReset=midiResetRequested.exchange(false);
-        if(midiReset) resetLiveMidi(*engine,f,fx);
+        if(midiReset) {deferredMidi.clear();resetLiveMidi(*engine,f,fx);}
         const bool settingsChanged=configureFX(*engine,f,fx);
         auto* s = engine->synth;
         const int q=quality->getIndex();
@@ -721,7 +753,7 @@ public:
         if(engine->hasSF2&&updateSF2Trims(*engine)) controlChanged=true;
         if(engine->hasSF2&&applyInitialAmbience(*engine,f[sf2Ambience])) controlChanged=true;
         if(q!=engine->quality) { const int methods[]={FLUID_INTERP_LINEAR,FLUID_INTERP_4THORDER,FLUID_INTERP_7THORDER}; fluid_synth_set_interp_method(s,-1,methods[q]); engine->quality=q; }
-        if (panic.exchange(false)) { controlChanged=true; engine->resetFX(); for (int ch=0;ch<channels;++ch) { if(auto* z=engine->sfzActive[ch]) z->stop(); engine->sfzCC[controlIndex(ch,64)]=0; fluid_synth_cc(s,ch,64,0); fluid_synth_cc(s,ch,66,0); controlValues[controlIndex(ch,64)].store(0); controlValues[controlIndex(ch,66)].store(0); fluid_synth_all_sounds_off(s,ch); } }
+        if (panic.exchange(false)) { deferredMidi.clear();controlChanged=true; engine->resetFX(); for (int ch=0;ch<channels;++ch) { engine->clearPendingSfz(ch); if(auto* z=engine->sfzActive[ch]) z->stop(); engine->sfzCC[controlIndex(ch,64)]=0; fluid_synth_cc(s,ch,64,0); fluid_synth_cc(s,ch,66,0); controlValues[controlIndex(ch,64)].store(0); controlValues[controlIndex(ch,66)].store(0); fluid_synth_all_sounds_off(s,ch); } }
         for (int ch=0; ch<channels; ++ch) {
             const int cmd = commands[ch].exchange(-1);
             if (cmd>=0) { controlChanged=true; selectLive(*engine,ch,cmd); }
@@ -730,9 +762,9 @@ public:
         }
         // A manual program change must also retain the user trim.
         if(controlChanged&&engine->hasSF2) updateSF2Trims(*engine);
-        if constexpr (sf2MultiOutput) { if(updateRouteSends(*engine)) controlChanged=true; }
+        if constexpr (sf2MultiOutput) { if(controlChanged&&updateRouteSends(*engine)) controlChanged=true; }
         // MIDI clock / sensing do not need to wake the synthesizer.
-        bool relevantMidi=false;
+        bool relevantMidi=deferredMidi.size()!=0;
         for(const auto m:midi) if(m.numBytes>0&&m.data[0]<0xf8) { relevantMidi=true; break; }
         const int before=fluid_synth_get_active_voice_count(s);
         const int sleepAfter=int(engine->rate*2.0);
@@ -746,6 +778,7 @@ public:
         if(controlChanged||relevantMidi||before>0) engine->quietSamples=0;
         // FluidSynth renders each section preceding the corresponding MIDI event.
         // Its internal block size may still quantise event timing slightly.
+        const bool measurePeaks=before==0&&!controlChanged&&!relevantMidi;
         float rawPeak=0, wetPeak=0;
         auto render = [&](int start,int count) {
             if(count<=0) return;
@@ -777,8 +810,8 @@ public:
                     }
                 } else {b.clear(0,start,count); b.clear(1,start,count);}
                 if(engine->hasSFZ()) renderSfz(*engine,b,dest,f,fx,start,count);
-                rawPeak=juce::jmax(rawPeak,juce::jmax(b.getMagnitude(0,start,count),b.getMagnitude(1,start,count)));
-                wetPeak=juce::jmax(wetPeak,processMaster(*engine,b,f,fx,start,count));
+                if(measurePeaks)rawPeak=juce::jmax(rawPeak,juce::jmax(b.getMagnitude(0,start,count),b.getMagnitude(1,start,count)));
+                wetPeak=juce::jmax(wetPeak,processMaster(*engine,b,f,fx,start,count,measurePeaks));
             } else {
                 for(int offset=0;offset<count;) {
                     const int n=juce::jmin(renderChunk,count-offset), pos=start+offset;
@@ -789,6 +822,14 @@ public:
                     if(engine->hasSF2&&fluid_synth_process(s,n,int(wetPtrs.size()),wetPtrs.data(),int(dryPtrs.size()),dryPtrs.data())!=FLUID_OK) { offset+=n; continue; }
                     if(engine->hasSF2) for(int ch=0;ch<channels;++ch) {
                         if(engine->sfzActive[ch] || (silenced & (1u<<ch))) continue;
+                        if(engine->noteGroups.used==channels) {
+                            auto* l=dryPtrs[2*ch];auto* r=dryPtrs[2*ch+1];
+                            engine->equalizers[ch].process(ch,l,r,n);
+                            engine->compressors[ch].process(l,r,n);
+                            const int index=dest[engine->routes[ch]];
+                            if(index>=0) {b.addFrom(index,pos,l,n);b.addFrom(index+1,pos,r,n);}
+                            continue;
+                        }
                         std::array<float*,sf2Groups> left{},right{};
                         std::array<int,sf2Groups> routes{};
                         int pairs=1;left[0]=dryPtrs[2*ch];right[0]=dryPtrs[2*ch+1];routes[0]=engine->routes[ch];
@@ -813,8 +854,8 @@ public:
                         for(int i=0;i<4;++i) b.addFrom(i%2,pos,wetPtrs[i],n,i<2?boost:1.0f);
                     }
                     if(engine->hasSFZ()) renderSfz(*engine,b,dest,f,fx,pos,n);
-                    rawPeak=juce::jmax(rawPeak,juce::jmax(b.getMagnitude(0,pos,n),b.getMagnitude(1,pos,n)));
-                    wetPeak=juce::jmax(wetPeak,processMaster(*engine,b,f,fx,pos,n));
+                    if(measurePeaks)rawPeak=juce::jmax(rawPeak,juce::jmax(b.getMagnitude(0,pos,n),b.getMagnitude(1,pos,n)));
+                    wetPeak=juce::jmax(wetPeak,processMaster(*engine,b,f,fx,pos,n,measurePeaks));
                     offset+=n;
                 }
             }
@@ -846,8 +887,10 @@ public:
                 const int a=d[1]&127, v=n>=3 ? d[2]&127 : 0;
                 if constexpr (sf2MultiOutput) { if((status&0xf0)==0x90) updateRouteSend(*engine,ch); }
                 switch(status&0xf0) {
-                    case 0x80: if(n>=3) { if(auto* z=engine->sfzActive[ch]) sfizz_send_note_off(z->synth,0,a,v); else fluid_synth_noteoff(s,ch,a); } break;
+                    case 0x80: if(n>=3) { if(a<128)engine->pendingSfzKeys[ch][a]=0; if(auto* z=engine->sfzActive[ch]) sfizz_send_note_off(z->synth,0,a,v); else fluid_synth_noteoff(s,ch,a); } break;
                     case 0x90: if(n>=3) {
+                        if(a>=128)break;
+                        if(!v)engine->pendingSfzKeys[ch][a]=0;
                         if(v&&noteLearnChannel.load(std::memory_order_relaxed)==ch) {
                             const uint64_t address=static_cast<uint64_t>(selected[ch].load());
                             learnedNote.store((uint64_t(++noteEventSerial)<<32)|(address<<7)|uint64_t(a),std::memory_order_relaxed);
@@ -863,7 +906,7 @@ public:
                                 else lsfx_fluid_noteon(s,ch,a,v,group,assignment.output<0?0:assignment.output==0?1:2,
                                     juce::Decibels::decibelsToGain(float(assignment.level)*.1f),float(assignment.pan)*5.0f,float(assignment.pitch));
                             } else fluid_synth_noteon(s,ch,a,v);
-                        }
+                        } else if(v&&preset&&preset->sfzIndex>=0) { engine->deferSfzKey(ch,selected[ch].load(),a,v); ++missedSfzNotes; }
                     } break;
                     case 0xa0: if(n>=3) {if(auto* z=engine->sfzActive[ch]) sfizz_send_poly_aftertouch(z->synth,0,a,v); else fluid_synth_key_pressure(s,ch,a,v);} break;
                     case 0xb0: if(n>=3) { receiveFluidCC(*engine,ch,a,v,f,fx); if(a==121||a==6||a==38||a==96||a==97) { if(!engine->sfzActive[ch]) refreshFluidControls(s,ch); updateSF2Trim(*engine,ch); } if constexpr (sf2MultiOutput) updateRouteSend(*engine,ch); } break;
@@ -887,6 +930,7 @@ public:
             if((st&0xf0)==0x80||(st&0xf0)==0x90) return 4;
             return 3;
         };
+        if(deferredMidi.size()!=0) {replayedMidiEvents.fetch_add(int(deferredMidi.size()),std::memory_order_relaxed);deferredMidi.replay(priority,handleMidi);}
         for(auto first=midi.begin(), end=midi.end(); first!=end;) {
             const int time=(*first).samplePosition;
             auto next=first; ++next;
@@ -903,7 +947,9 @@ public:
             first=next;
         }
         render(cursor,b.getNumSamples()-cursor);
-        int after=fluid_synth_get_active_voice_count(s); for(auto* z:engine->sfzActive) if(z) after+=sfizz_get_num_active_voices(z->synth); activeVoices.store(after);
+        int after=fluid_synth_get_active_voice_count(s);
+        for(int ch=0;ch<channels;++ch) {const auto* z=engine->sfzActive[ch];const int voices=z?int(sfizz_get_num_active_voices(z->synth)):0;sfzVoiceCounts[ch].store(voices,std::memory_order_relaxed);after+=voices;}
+        activeVoices.store(after);
         if(after==0&&before==0&&!relevantMidi&&!controlChanged&&rawPeak<0.00001f&&wetPeak<0.00001f)
             engine->quietSamples=juce::jmin(sleepAfter,engine->quietSamples+b.getNumSamples());
         else engine->quietSamples=0;
@@ -1005,6 +1051,9 @@ private:
     juce::File currentPreset;
     std::array<juce::RangedAudioParameter*,fxCount> fxParams{};
     std::atomic<int> activeVoices{0}, droppedBlocks{0}, programChanges{0}, lastProgram{-1};
+    std::atomic<int> missedSfzNotes{0},replayedMidiEvents{0};
+    lsfx::DeferredMidi deferredMidi; // audio thread only
+    std::array<std::atomic<int>,channels> sfzVoiceCounts{};
     juce::String lastProgramText() const {
         const int code=lastProgram.load();
         return code<0?juce::String("none"):"CH "+juce::String((code>>7)+1)+", program "+juce::String(code&127);
@@ -1024,6 +1073,7 @@ private:
     }
     void receiveFluidCC(Engine& e,int ch,int cc,int v,FXValues& f,int& fx) {
         fluid_synth_cc(e.synth,ch,cc,v);
+        if(cc==120||cc==123||cc>=124) e.clearPendingSfz(ch);
         if(cc!=0&&cc!=32) {
             if(cc<120) e.sfzCC[controlIndex(ch,cc)]=v;
             if(auto* z=e.sfzActive[ch]) sfizz_send_cc(z->synth,0,cc,v);
@@ -1128,7 +1178,7 @@ private:
         }
         e.effects=enabled; e.lastFx=f; return true;
     }
-    float processMaster(Engine& e,juce::AudioBuffer<float>& b,const FXValues& f,int enabled,int start=0,int count=-1) {
+    float processMaster(Engine& e,juce::AudioBuffer<float>& b,const FXValues& f,int enabled,int start=0,int count=-1,bool measurePeak=true) {
         const bool reverbEcho=(enabled&1)&&f[rvType]>=6;
         const bool chorusCustom=(enabled&2)&&(!e.hasSF2||f[chType]>=4);
         const bool extraDelay=f[delayMix]>0;
@@ -1152,7 +1202,7 @@ private:
                 e.delay.process(dryL,dryR,float(f[delayTime]),0,0,f[delayFeedback]*.01f,f[delayMode]!=0,wl,wr);
                 l[i]+=wl*f[delayMix]*.01f; r[i]+=wr*f[delayMix]*.01f;
             }
-            peak=(std::max)(peak,(std::max)(std::abs(l[i]),std::abs(r[i])));
+            if(measurePeak)peak=(std::max)(peak,(std::max)(std::abs(l[i]),std::abs(r[i])));
             if(e.hasSF2) e.output.processSoundFont(l[i],r[i],g,trim,f[sf2Dynamics]);
             else e.output.process(l[i],r[i],g,trim);
         }
@@ -1173,15 +1223,18 @@ private:
                 sfizz_render_block(slot->synth,out,2,n);
                 auto& g=e.channelGains[ch];
                 const auto it=instrumentGains.find(e.sfzAddress[ch]);
-                const float target=juce::Decibels::decibelsToGain(it==instrumentGains.end()?0.0f:it->second,sfzGainMin-1.0f);
-                if(!slot->gainPrimed) {slot->instrumentGain.reset(e.rate,0.01); slot->instrumentGain.setCurrentAndTargetValue(target); slot->gainPrimed=true;}
-                else slot->instrumentGain.setTargetValue(target);
-                for(int i=0;i<n;++i) {const float v=g.getNextValue()*slot->instrumentGain.getNextValue();out[0][i]*=v;out[1][i]*=v;}
+                const float db=it==instrumentGains.end()?0.0f:it->second;
+                if(!slot->gainPrimed) {slot->instrumentGain.reset(e.rate,0.01);slot->lastGainDb=db;slot->instrumentGain.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(db,sfzGainMin-1.0f));slot->gainPrimed=true;}
+                else if(slot->lastGainDb!=db) {slot->lastGainDb=db;slot->instrumentGain.setTargetValue(juce::Decibels::decibelsToGain(db,sfzGainMin-1.0f));}
+                if(!g.isSmoothing()&&!slot->instrumentGain.isSmoothing()) {
+                    const float v=g.getCurrentValue()*slot->instrumentGain.getCurrentValue();
+                    if(v!=1.0f) {juce::FloatVectorOperations::multiply(out[0],v,n);juce::FloatVectorOperations::multiply(out[1],v,n);}
+                } else for(int i=0;i<n;++i) {const float v=g.getNextValue()*slot->instrumentGain.getNextValue();out[0][i]*=v;out[1][i]*=v;}
                 e.equalizers[ch].process(sf2Groups,out[0],out[1],n);
                 e.compressors[ch].process(out[0],out[1],n);
                 if(e.silencedChannels & (1u<<ch)) continue;
                 const int route=channelRoute[ch]->getIndex();
-                if(route==0) for(int i=0;i<n;++i) {e.sfzMainL[i]+=out[0][i];e.sfzMainR[i]+=out[1][i];}
+                if(route==0) {juce::FloatVectorOperations::add(e.sfzMainL.data(),out[0],n);juce::FloatVectorOperations::add(e.sfzMainR.data(),out[1],n);}
                 else if(dest[route]>=0) {b.addFrom(dest[route],pos,out[0],n); b.addFrom(dest[route]+1,pos,out[1],n);}
             }
             // FluidSynth retains its native shared effects. Apply the existing
@@ -1256,7 +1309,8 @@ private:
     std::atomic<unsigned> muteMask{0}, soloMask{0};
     std::atomic<bool> panic{false}, clearing{false}, midiResetRequested{false};
     std::mutex engineMutex, requestMutex, viewMutex;
-    InstrumentGains instrumentGains; // protected by engineMutex, already held during render
+    std::mutex gainMutex; // UI readers never compete with the audio callback
+    InstrumentGains instrumentGains; // writers hold engineMutex and gainMutex; readers hold either
     std::mutex noteMutex;
     lsfx::NoteAssignments noteAssignments;
     std::atomic<int> noteLearnChannel{-1};
@@ -1300,7 +1354,7 @@ private:
                 sfizz_all_sound_off(slot->synth);
                 slot->owner=-1; e.sfzActive[ch]=nullptr;
             }
-            e.sfzAddress[ch]=-1;
+            e.sfzAddress[ch]=-1; e.clearPendingSfz(ch);
             sfzNeeded[ch].store(-1); sfzRetry[ch].store(-1);
         }
         e.sfzCC=emptyControls();
@@ -1366,7 +1420,7 @@ private:
         std::lock_guard<std::mutex> lock(requestMutex);
         path=latest.path; if(edits) *edits=latest.edits; if(sfzCode) *sfzCode=latest.sfzCode;
         if(savedGains) {
-            std::lock_guard<std::mutex> audio(engineMutex);
+            std::lock_guard<std::mutex> gains(gainMutex);
             *savedGains=latest.restoredGains?*latest.restoredGains:instrumentGains;
             if(latest.resetGainBank>=0) lsfx::eraseInstrumentGains(*savedGains,latest.resetGainBank,latest.resetGainProgram);
         }
@@ -1527,15 +1581,19 @@ private:
               importRollback.reset();
               // Failed full replacement unloads the previous bank deliberately: no wrong-bank playback.
               { std::lock_guard<std::mutex> audio(engineMutex);
-                if(r.restoredGains) instrumentGains=std::move(*r.restoredGains);
-                if(error.isEmpty()&&r.resetGainBank>=0) lsfx::eraseInstrumentGains(instrumentGains,r.resetGainBank,r.resetGainProgram);
+                { std::lock_guard<std::mutex> gains(gainMutex);
+                  if(r.restoredGains) instrumentGains=std::move(*r.restoredGains);
+                  if(error.isEmpty()&&r.resetGainBank>=0) lsfx::eraseInstrumentGains(instrumentGains,r.resetGainBank,r.resetGainProgram);
+                }
                 retired=std::move(engine);
+                for(auto& count:sfzVoiceCounts)count.store(0);
                 if(error.isEmpty()) engine=std::move(fresh);
                 overrides=r.controls; controlDirty.store(false);
                 for(int i=0;i<controlCount;++i) { controlValues[i].store(unset); controlCommands[i].store(unset); }
                 if(engine) {
                     for(int ch=0;ch<channels;++ch) {
-                        engine->channelGains[ch].setCurrentAndTargetValue(juce::Decibels::decibelsToGain(channelGain[ch]->get(),channelGainMin-1.0f));
+                        engine->lastChannelGainDb[ch]=channelGain[ch]->get();
+                        engine->channelGains[ch].setCurrentAndTargetValue(juce::Decibels::decibelsToGain(engine->lastChannelGainDb[ch],channelGainMin-1.0f));
                         const auto* preset=findPreset(engine->map,r.programs[ch]);
                         if(preset&&preset->sfzIndex>=0) readSfzControls(*engine,ch,*preset);
                         else refreshFluidControls(engine->synth,ch);
@@ -1547,7 +1605,7 @@ private:
                 }
                 for(int i=0;i<channels;++i) { commands[i].store(-1); sfzNeeded[i].store(-1); sfzRetry[i].store(-1); selected[i].store(r.programs[i]); }
                 if(empty) {
-                    activeVoices.store(0); sleeping.store(false); droppedBlocks.store(0); noteRouteOverflow.store(0);
+                    activeVoices.store(0); sleeping.store(false); droppedBlocks.store(0); noteRouteOverflow.store(0); missedSfzNotes.store(0);replayedMidiEvents.store(0);for(auto& count:sfzVoiceCounts)count.store(0);
                     programChanges.store(0); lastProgram.store(-1); reverbCC.store(0);
                     chorusCC.store(0); sysexCount.store(0); fxSysexCount.store(0);
                     panic.store(false);
@@ -1724,7 +1782,7 @@ public:
         setup(instrumentButton,"Instrument Editor",41); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",42);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST11: four-band EQ per MIDI channel, low/high Shelf or Bell, independent Q and shelf slope, flat/bypass skips processing. EQ before compressor on dry outputs; optimized compressor detector and gain math.\n0.99.6 TEST10: after channel, bank or program changes in the parameter grid, speech includes the selected parameter and its value. Reverb level 0-1000%, default 70%, shared effect; MIDI reception remains 0-100%. Values above 100% may overload the output.\n0.99.6: shared mixer and bank/program shortcuts in Main and Parameters: Ctrl+Up/Down channel, Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan, M mute, S solo, +/- master. Both views: Ctrl+Alt+Up/Down program, Alt+Shift+Up/Down bank. In Keyboard, Shift+M/S selects the original parameter positions. Bank/program Tab stops, program-aware title and MIDI/SFZ resets unchanged. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST12: Shift+M/S defaults, free modified shortcuts, Keyboard repeats selected parameter. Reduced audio-lock contention, bounded short MIDI recovery and mixer/delay overhead; SFZ voice diagnostics and held notes recovered when an extra slot becomes ready.\n0.99.6 TEST11: four-band EQ per MIDI channel, low/high Shelf or Bell, independent Q and shelf slope, flat/bypass skips processing. EQ before compressor on dry outputs; optimized compressor detector and gain math.\n0.99.6 TEST10: after channel, bank or program changes in the parameter grid, speech includes the selected parameter and its value. Reverb level 0-1000%, default 70%, shared effect; MIDI reception remains 0-100%. Values above 100% may overload the output.\n0.99.6: shared mixer and bank/program shortcuts in Main and Parameters: Ctrl+Up/Down channel, Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan, Shift+M mute, Shift+S solo, +/- master. Both views: Ctrl+Alt+Up/Down program, Alt+Shift+Up/Down bank. In Keyboard, M/S select their parameter positions; pressing any valid position again repeats its name and value. Bank/program Tab stops, program-aware title and MIDI/SFZ resets unchanged. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -2435,7 +2493,7 @@ private:
             const auto original=lsfx::shortcuts::fromKey(input);
             // Restore grid typing when a bare mixer shortcut is reassigned
             // or disabled, without executing its original command.
-            if(!gridOpen||panelMode!=Panel::none||original.mods!=0
+            if(!gridOpen||panelMode!=Panel::none||(original.mods!=0&&original.mods!=lsfx::shortcuts::shift)
                || !((original.code>='A'&&original.code<='Z')||original.code=='+'||original.code=='-')) return true;
         }
         const auto code=k.getKeyCode(); const auto mods=k.getModifiers();
@@ -2476,9 +2534,9 @@ private:
             if(ctrl&&!mods.isShiftDown()) {changeQuickProgram(-direction);return true;}
             if(!ctrl&&mods.isShiftDown()) {changeQuickBank(-direction);return true;}
         }
-        if(translated&&quick.mods==0) {
-            if(quick.code=='+'||quick.code=='-') {adjustQuickGain(true,quick.code=='+'?1:-1);return true;}
-            if(quick.code=='M'||quick.code=='S') {
+        if(translated) {
+            if(quick.mods==0&&(quick.code=='+'||quick.code=='-')) {adjustQuickGain(true,quick.code=='+'?1:-1);return true;}
+            if(quick.mods==lsfx::shortcuts::shift&&(quick.code=='M'||quick.code=='S')) {
                 const int current=selectedChannel();const bool mute=quick.code=='M';
                 const bool on=mute?proc.toggleMute(current):proc.toggleSolo(current);
                 refreshChannelNames();announce("Channel "+juce::String(current+1)+(mute?", Mute ":", Solo ")+(on?"on":"off"));return true;
@@ -2514,13 +2572,13 @@ private:
         }
         if(gridOpen&&generalKeyboard&&(origin==&grid||origin==&value)) {
             // Preserve all 36 Keyboard positions when a shared plain-letter
-            // shortcut takes precedence (M/S by default).
+            // shortcut takes precedence (custom bare-letter assignment).
             if(!alt&&!ctrl&&mods.isShiftDown()&&quick.code>='A'&&quick.code<='Z'
                 &&shortcuts.assigned({quick.code,0},lsfx::shortcuts::gridScope)>=0) {
                 const int offset=lsfx::parameterKeyboard::keyOffset(code);
                 const int current=grid.getSelectedItemIndex(), count=int(rows.size());
                 const int target=lsfx::parameterKeyboard::keyTarget(current,offset,count);
-                if(target>=0&&target!=current){focus(grid);selectGridRow(target,true);}return true;
+                if(target>=0){focus(grid);selectGridRow(target,true);}return true;
             }
         }
         if(gridOpen&&generalKeyboard&&(origin==&grid||origin==&value)&&!mods.isShiftDown()) {
@@ -2529,7 +2587,7 @@ private:
             if(alt&&!ctrl&&vertical) {const int target=blockTarget(current,direction>0?-1:1,count);if(target>=0){focus(grid);selectGridRow(target,true);}return true;}
             if(!alt&&!ctrl) {
                 const int offset=keyOffset(code);
-                if(offset>=0){const int target=keyTarget(current,offset,count);if(target>=0&&target!=current){focus(grid);selectGridRow(target,true);}return true;}
+                if(offset>=0){const int target=keyTarget(current,offset,count);if(target>=0){focus(grid);selectGridRow(target,true);}return true;}
                 if(horizontal){changeStep(*origin,direction);return true;}
                 if(vertical||page||boundary){editSelected(*origin,direction,page,boundary);return true;}
             }
