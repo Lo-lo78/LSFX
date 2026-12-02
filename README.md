@@ -1,8 +1,10 @@
-# LSFX 0.99.6 TEST11
+# LSFX 0.99.6 TEST14
 
-TEST11: Four-band channel EQ with switchable shelves/bells, zero-gain bypass and lower compressor CPU cost. TEST10 parameter context, extended reverb and all existing shortcuts/importers retained.
+TEST14: Independent LJuno 12 dB/oct high-pass filter per MIDI channel, zero-cutoff bypass.
 
-1 December 2026 · Windows x64 VST3 · Lo-lo
+TEST13: Optional per-channel LJuno low-pass filters (12/24 dB/oct), with the original sampler filter as default. TEST12 keyboard, SFZ continuity and CPU improvements retained.
+
+2 December 2026 · Windows x64 VST3 · Lo-lo
 
 **Accessible Multitimbral Sampler and Universal Instrument Editor**
 
@@ -154,3 +156,15 @@ CPU: zero-gain bands and bypassed channels do not execute filter sample loops. C
 - When an additional SFZ slot is being loaded, keys that remain physically held are recovered on activation. Released keys, panic, mute, program changes and all-notes-off cancel deferred keys. These are late starts, not sample-accurate playback, and do not reconstruct sustain/release-trigger history from before the slot was ready. Existing voice limits and sample quality are unchanged.
 - Reduced mixer work: cached fader conversion, vectorized stationary SFZ gains and summing, direct single-pair SF2 mixer path, route-send update only on changes/events, peak scans only when needed for sleep, division-free stereo delay wrap. No new audio parameter IDs or DSP quality reductions.
 - Alt+S Status reports per-channel SFZ voice counts, deferred slot note-ons, recovered short MIDI events and dropped engine-swap blocks. These help distinguish voice stealing, source loading, and lock contention. Full REAPER RT CPU and SFZ streaming/voice behaviour still require a Windows session.
+
+## TEST13 – LJuno channel low-pass filter
+
+Alt+L exposes Filter type (Native (original), LJuno low pass 12 dB/oct, LJuno low pass 24 dB/oct), LJuno filter cutoff (20–20000 Hz; default 18000 Hz, effective maximum 45% of sample rate), and LJuno filter resonance (0–100%, default 0). Each MIDI channel has independent settings, host automation, Backspace defaults and LSFX/host state persistence. The original filter cutoff/resonance offsets and SFZ region filters are unchanged. The new selector enables an optional stereo post-voice filter, not a replacement of individual sample-voice filters or their modulation. In the regular multigroup build it works on SF2 and converted instruments, including split note routes, and SFZ; the stereo recovery build exposes it only for SFZ. The chain is filter, EQ, compressor, output. Native SF2 shared reverb/chorus returns are not filtered.
+
+The low-pass coefficients and Q mapping follow LJuno-116 0.99.69, with two identical sections in 24 dB mode. The cutoff is specified directly in Hz rather than the original synthesizer's normalized knob mapping. At high resonance the cascade can substantially amplify frequencies near cutoff; reduce the channel/input level if required. With Native LP selected and HP at zero, no new sample filtering occurs; active filters update coefficients only when settings change and skip silent blocks without residual state. No new allocations or locks in DSP. Existing grid positions after the added rows may shift; all parameter IDs are retained and new host parameters are appended.
+
+## TEST14 – LJuno channel high-pass filter
+
+Alt+L adds LJuno HP cutoff and LJuno HP resonance next to the low-pass controls. Both range from 0 to 100% in 1% steps, default 0. As in LJuno-116 0.99.69, cutoff zero bypasses the HP completely, even with resonance above zero; positive cutoff maps logarithmically from about 20 Hz to 6000 Hz (sample-rate limited). One resonant 12 dB/oct high-pass section uses Q = 0.5 + 7.5 × (resonance / 100)^2. HP is independent of Filter type: Native/12/24 LP can all be used with HP. The chain is native voice filters, optional LJuno LP, optional LJuno HP, channel EQ and compressor. Shared native SF2 reverb/chorus returns are excluded; the stereo recovery build exposes the extra filters only for SFZ.
+
+All 16 channels have independent HP settings, including split SF2 note outputs. Backspace restores zero, host automation and LSFX/REAPER state are supported. Older states default to HP off; new automation parameters are appended after all TEST13 parameters. With HP off no HP sample processing or coefficient calculation occurs. Toggling HP resets only HP filter history and does not reset a running LP.

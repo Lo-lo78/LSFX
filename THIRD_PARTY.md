@@ -49,3 +49,5 @@ The native EWAV16 decoder uses the frame format and predictor described by the o
 The read-only native parser uses the documented S900 filesystem, sample header, packed PCM and predictive compression format described by Klaus Michael Indlekofer in [akaiutil](https://github.com/Midi-In/akaiutil), `akaiutil_file.h` and `akaiutil_file.c` (GPL-2.0-or-later). No external binary is used; LSFX remains AGPL-3.0-or-later.
 
 Roland S-7xx TEST6 parameter layout reference: smpl-extract 0.3.0, Copyright (c) 2021-present Counselor Chip, MIT license. See Doc/smpl-extract-MIT-LICENSE.txt. No Python runtime dependency is introduced.
+
+TEST13/TEST14 adapt the low-pass and high-pass RBJ filter topology and resonance mappings from the supplied LJuno-116 0.99.69 SynthEngine.cpp (AGPL-3.0-or-later); see Doc/LJuno-116-LICENSE.md.

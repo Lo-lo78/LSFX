@@ -44,7 +44,7 @@ jobs:
       - name: Build native FluidSynth smoke test
         shell: pwsh
         run: |
-          cmake --build build --config Release --target LSFXAkaiImportSmoke LSFXGigImportSmoke LSFXParameterKeyboardTest LSFXShortcutSettingsTest LSFXFluidSmoke LSFXFluidNoteRoutingSmoke LSFXNoteRouteGroupsTest LSFXGridNavigationTest LSFXFluidMapSmoke LSFXVirtualProgramMapTest LSFXChannelCompressorTest LSFXChannelEQTest LSFXDeferredMidiTest LSFXSoundFontExportTest LSFXSfzSoundFontExportTest LSFXInstrumentProjectTest LSFXInstrumentLargeSampleTest LSFXFluidEditorBankTest --parallel 2 2>&1 | Tee-Object -FilePath logs/fluid-smoke-build.txt
+          cmake --build build --config Release --target LSFXAkaiImportSmoke LSFXGigImportSmoke LSFXParameterKeyboardTest LSFXShortcutSettingsTest LSFXFluidSmoke LSFXFluidNoteRoutingSmoke LSFXNoteRouteGroupsTest LSFXGridNavigationTest LSFXFluidMapSmoke LSFXVirtualProgramMapTest LSFXChannelCompressorTest LSFXChannelEQTest LSFXChannelSynthFilterTest LSFXDeferredMidiTest LSFXSoundFontExportTest LSFXSfzSoundFontExportTest LSFXInstrumentProjectTest LSFXInstrumentLargeSampleTest LSFXFluidEditorBankTest --parallel 2 2>&1 | Tee-Object -FilePath logs/fluid-smoke-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test native Akai S900 import
         shell: pwsh
@@ -88,6 +88,11 @@ jobs:
         shell: pwsh
         run: |
           & ./build/Release/LSFXChannelEQTest.exe 2>&1 | Tee-Object -FilePath logs/channel-eq-test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test channel synth filter DSP
+        shell: pwsh
+        run: |
+          & ./build/Release/LSFXChannelSynthFilterTest.exe 2>&1 | Tee-Object -FilePath logs/channel-synth-filter-test.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test bounded MIDI recovery
         shell: pwsh

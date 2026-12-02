@@ -5,6 +5,7 @@
 #include "OutputStage.h"
 #include "ChannelCompressor.h"
 #include "ChannelEQ.h"
+#include "ChannelSynthFilter.h"
 #include "SF2ChannelTrim.h"
 #include "MidiEffects.h"
 #include "DeferredMidi.h"
@@ -97,6 +98,7 @@ constexpr int sf2Groups=lsfx::NoteRouteGroups::count;
  #define LSFX_EXPERIMENTAL_SF2_MULTIGROUP 0
 #endif
 constexpr bool sf2MultiOutput=LSFX_EXPERIMENTAL_SF2_MULTIGROUP!=0;
+juce::String synthFilterId(int ch,int param) {return "channelSynthFilter_"+juce::String(ch+1)+"_"+lsfx::synthFilterSpecs[param].key;}
 juce::String eqId(int ch,int param) {return "channelEQ_"+juce::String(ch+1)+"_"+lsfx::eqSpecs[param].key;}
 juce::String compressorId(int ch,int param) {return "channelCompressor_"+juce::String(ch+1)+"_"+lsfx::compSpecs[param].key;}
 juce::String routeName(int bus) { return bus==0?juce::String("Main 1/2"):juce::String(2*bus+1)+"/"+juce::String(2*bus+2); }
@@ -347,12 +349,14 @@ struct Engine {
     std::array<lsfx::SF2ChannelTrim,channels> sf2Trims;
     std::array<lsfx::ChannelCompressor,channels> compressors;
     std::array<lsfx::ChannelEQ<sf2Groups+1>,channels> equalizers;
+    std::array<lsfx::ChannelSynthFilter<sf2Groups+1>,channels> synthFilters;
     std::array<juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear>,channels> channelGains;
     std::array<float,channels> lastChannelGainDb{};
     void prepareMixer() {
         for(auto& g:channelGains) { g.reset(rate,0.005); g.setCurrentAndTargetValue(1.0f); }
         for(auto& c:compressors) c.prepare(rate);
         for(auto& e:equalizers) e.prepare(rate);
+        for(auto& f:synthFilters) f.prepare(rate);
     }
     // Ambience defaults apply only to channels without an explicit CC91.
     std::array<bool,channels> reverbSendExplicit{};
@@ -360,7 +364,7 @@ struct Engine {
     lsfx::StereoDelay reverbDelay, modulation, delay;
     juce::Reverb sfzReverb;
     void prepareFX() { lastFx.fill(-1); output.prepare(rate); reverbDelay.prepare(rate); modulation.prepare(rate); delay.prepare(rate); sfzReverb.setSampleRate(rate); sfzModulation.prepare(rate); sfzAddress.fill(-1); pendingSfzAddress.fill(-1); }
-    void resetFX() { for(auto& e:equalizers) e.reset(); for(auto& c:compressors) c.reset(); output.reset(); reverbDelay.reset(); modulation.reset(); delay.reset(); sfzReverb.reset(); sfzModulation.reset(); quietSamples=0; }
+    void resetFX() { for(auto& f:synthFilters) f.reset(); for(auto& e:equalizers) e.reset(); for(auto& c:compressors) c.reset(); output.reset(); reverbDelay.reset(); modulation.reset(); delay.reset(); sfzReverb.reset(); sfzModulation.reset(); quietSamples=0; }
 
     int font = -1;
     std::vector<Preset> map;
@@ -430,6 +434,14 @@ public:
                 else {choices.add("Shelf");choices.add("Bell");}
                 addParameter(eqParams[ch][i]=new juce::AudioParameterChoice({eqId(ch,i),1},name,choices,int(spec.initial)));
             } else addParameter(eqParams[ch][i]=new juce::AudioParameterFloat({eqId(ch,i),1},name,juce::NormalisableRange<float>(spec.lo,spec.hi,spec.step),spec.initial,juce::AudioParameterFloatAttributes().withLabel(juce::String(spec.unit).trim())));
+        }
+        // Append parameters, preserving existing automation IDs and indices.
+        for(int group=0;group<2;++group) for(int ch=0;ch<channels;++ch) for(int i=(group==0?0:lsfx::synthFilterHpCutoff);i<(group==0?lsfx::synthFilterHpCutoff:lsfx::synthFilterCount);++i) {
+            const auto& spec=lsfx::synthFilterSpecs[i]; const auto name=juce::String(spec.name)+" CH "+juce::String(ch+1);
+            if(i==lsfx::synthFilterType) {
+                juce::StringArray choices; for(auto* item:lsfx::synthFilterNames) choices.add(item);
+                addParameter(synthFilterParams[ch][i]=new juce::AudioParameterChoice({synthFilterId(ch,i),1},name,choices,0));
+            } else addParameter(synthFilterParams[ch][i]=new juce::AudioParameterFloat({synthFilterId(ch,i),1},name,juce::NormalisableRange<float>(spec.lo,spec.hi,spec.step),spec.initial,juce::AudioParameterFloatAttributes().withLabel(juce::String(spec.unit).trim())));
         }
         for(int i=0;i<controlCount;++i) { controlValues[i].store(unset); controlCommands[i].store(unset); }
         worker = std::thread([this]{ work(); });
@@ -652,6 +664,8 @@ public:
     juce::AudioParameterChoice& routeParameter(int ch) { return *channelRoute[static_cast<size_t>(ch)]; }
     juce::RangedAudioParameter& compressorParameter(int ch,int i) {return *compParams[ch][i];}
     float compressorValue(int ch,int i) const {auto* p=compParams[ch][i];return i==lsfx::compRatio?float(static_cast<juce::AudioParameterChoice*>(p)->getIndex()):static_cast<juce::AudioParameterFloat*>(p)->get();}
+    juce::RangedAudioParameter& synthFilterParameter(int ch,int i) {return *synthFilterParams[ch][i];}
+    float synthFilterValue(int ch,int i) const {auto* p=synthFilterParams[ch][i];return i==lsfx::synthFilterType?float(static_cast<juce::AudioParameterChoice*>(p)->getIndex()):static_cast<juce::AudioParameterFloat*>(p)->get();}
     juce::RangedAudioParameter& eqParameter(int ch,int i) {return *eqParams[ch][i];}
     float eqValue(int ch,int i) const {auto* p=eqParams[ch][i];return lsfx::eqChoice(i)?float(static_cast<juce::AudioParameterChoice*>(p)->getIndex()):static_cast<juce::AudioParameterFloat*>(p)->get();}
     juce::AudioParameterChoice& qualityParameter() { return *quality; }
@@ -698,6 +712,7 @@ public:
         engine->silencedChannels=silenced;
         for(int ch=0;ch<channels;++ch) if(newlySilenced & (1u<<ch)) {
             engine->clearPendingSfz(ch);
+            engine->synthFilters[ch].reset();
             fluid_synth_all_sounds_off(engine->synth,ch);
             if(auto* slot=engine->sfzActive[ch]) sfizz_all_sound_off(slot->synth);
         }
@@ -714,6 +729,11 @@ public:
                 for(int i=0;i<lsfx::compCount;++i) values[i]=compressorValue(ch,i);
                 comp.configure(values);
             }
+            auto& filter=engine->synthFilters[ch];
+            const int type=int(synthFilterValue(ch,lsfx::synthFilterType));
+            const float hp=synthFilterValue(ch,lsfx::synthFilterHpCutoff);
+            if((type==0&&hp<=0)||(!sf2MultiOutput&&!engine->sfzActive[ch])) filter.disable();
+            else filter.configure(type,type?synthFilterValue(ch,lsfx::synthFilterCutoff):0,type?synthFilterValue(ch,lsfx::synthFilterResonance):0,hp,hp>0?synthFilterValue(ch,lsfx::synthFilterHpResonance):0);
             auto& eq=engine->equalizers[ch];
             // Only 5 raw parameter reads for a flat channel, no coefficient work.
             bool flat=true;
@@ -769,8 +789,11 @@ public:
         const int before=fluid_synth_get_active_voice_count(s);
         const int sleepAfter=int(engine->rate*2.0);
         if(before==0&&engine->quietSamples>=sleepAfter&&engine->noteGroups.used>channels) {
-            for(int group=channels;group<engine->noteGroups.used;++group)
-                engine->equalizers[engine->noteGroups.owner[group]].resetPair(group);
+            for(int group=channels;group<engine->noteGroups.used;++group) {
+                const int owner=engine->noteGroups.owner[group];
+                engine->equalizers[owner].resetPair(group);
+                engine->synthFilters[owner].resetPair(group);
+            }
             engine->noteGroups.reset();
         }
         if(!engine->hasSFZ()&&!controlChanged&&!relevantMidi&&before==0&&engine->quietSamples>=sleepAfter) { activeVoices.store(0); sleeping.store(true); midi.clear(); return; }
@@ -824,6 +847,7 @@ public:
                         if(engine->sfzActive[ch] || (silenced & (1u<<ch))) continue;
                         if(engine->noteGroups.used==channels) {
                             auto* l=dryPtrs[2*ch];auto* r=dryPtrs[2*ch+1];
+                            engine->synthFilters[ch].process(ch,l,r,n);
                             engine->equalizers[ch].process(ch,l,r,n);
                             engine->compressors[ch].process(l,r,n);
                             const int index=dest[engine->routes[ch]];
@@ -834,9 +858,12 @@ public:
                         std::array<int,sf2Groups> routes{};
                         int pairs=1;left[0]=dryPtrs[2*ch];right[0]=dryPtrs[2*ch+1];routes[0]=engine->routes[ch];
                         auto& eq=engine->equalizers[ch];
+                        auto& filter=engine->synthFilters[ch];
+                        if(filter.active())filter.process(ch,left[0],right[0],n);
                         if(eq.mask)eq.process(ch,left[0],right[0],n);
                         for(int group=channels;group<engine->noteGroups.used;++group) if(engine->noteGroups.owner[group]==ch) {
                             left[pairs]=dryPtrs[2*group];right[pairs]=dryPtrs[2*group+1];routes[pairs]=engine->noteGroups.destination[group];
+                            if(filter.active())filter.process(group,left[pairs],right[pairs],n);
                             if(eq.mask)eq.process(group,left[pairs],right[pairs],n);
                             ++pairs;
                         }
@@ -964,6 +991,7 @@ public:
         for(int i=0;i<channels;++i) { x.setAttribute("ch"+juce::String(i+1),p[i]); x.setAttribute(channelGainId(i),double(channelGain[i]->get())); x.setAttribute(routeId(i),channelRoute[i]->getIndex()); }
         for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::compCount;++i) x.setAttribute(compressorId(ch,i),double(compressorValue(ch,i)));
         for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::eqCount;++i) x.setAttribute(eqId(ch,i),double(eqValue(ch,i)));
+        for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::synthFilterCount;++i) x.setAttribute(synthFilterId(ch,i),double(synthFilterValue(ch,i)));
         for(int i=0;i<controlCount;++i) if(c[i]!=unset) {
             auto* entry=x.createNewChildElement("Control"); entry->setAttribute("index",i); entry->setAttribute("value",c[i]);
         }
@@ -1003,6 +1031,12 @@ public:
             for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::eqCount;++i) {
                 auto& par=*eqParams[ch][i];const auto& spec=lsfx::eqSpecs[i];
                 const auto raw=x->getDoubleAttribute(eqId(ch,i),spec.initial);
+                const float v=std::isfinite(raw)?juce::jlimit(spec.lo,spec.hi,float(raw)):spec.initial;
+                par.setValueNotifyingHost(par.convertTo0to1(v));
+            }
+            for(int ch=0;ch<channels;++ch) for(int i=0;i<lsfx::synthFilterCount;++i) {
+                auto& par=*synthFilterParams[ch][i];const auto& spec=lsfx::synthFilterSpecs[i];
+                const auto raw=x->getDoubleAttribute(synthFilterId(ch,i),spec.initial);
                 const float v=std::isfinite(raw)?juce::jlimit(spec.lo,spec.hi,float(raw)):spec.initial;
                 par.setValueNotifyingHost(par.convertTo0to1(v));
             }
@@ -1230,6 +1264,7 @@ private:
                     const float v=g.getCurrentValue()*slot->instrumentGain.getCurrentValue();
                     if(v!=1.0f) {juce::FloatVectorOperations::multiply(out[0],v,n);juce::FloatVectorOperations::multiply(out[1],v,n);}
                 } else for(int i=0;i<n;++i) {const float v=g.getNextValue()*slot->instrumentGain.getNextValue();out[0][i]*=v;out[1][i]*=v;}
+                if(!(e.silencedChannels & (1u<<ch))) e.synthFilters[ch].process(sf2Groups,out[0],out[1],n);
                 e.equalizers[ch].process(sf2Groups,out[0],out[1],n);
                 e.compressors[ch].process(out[0],out[1],n);
                 if(e.silencedChannels & (1u<<ch)) continue;
@@ -1256,6 +1291,7 @@ private:
     std::array<juce::AudioParameterChoice*,channels> channelRoute{};
     std::array<std::array<juce::RangedAudioParameter*,lsfx::compCount>,channels> compParams{};
     std::array<std::array<juce::RangedAudioParameter*,lsfx::eqCount>,channels> eqParams{};
+    std::array<std::array<juce::RangedAudioParameter*,lsfx::synthFilterCount>,channels> synthFilterParams{};
     static bool updateRouteSend(Engine& e,int ch) {
         return lsfx_fluid_channel_dry(e.synth,ch,e.routes[ch]!=0?1:0)>0;
     }
@@ -1642,6 +1678,9 @@ int compIndex(int row) {const int i=compRowBase-row;return i>=0&&i<lsfx::compCou
 constexpr int eqRowBase=-300;
 int eqRow(int i){return eqRowBase-i;}
 int eqIndex(int row){const int i=eqRowBase-row;return i>=0&&i<lsfx::eqCount?i:-1;}
+constexpr int synthFilterRowBase=-400;
+int synthFilterRow(int i){return synthFilterRowBase-i;}
+int synthFilterIndex(int row){const int i=synthFilterRowBase-row;return i>=0&&i<lsfx::synthFilterCount?i:-1;}
 struct GridRow { int id; juce::String name; double low,high,step; bool choice; juce::String unit; };
 
 template<class C> class Keyed : public C {
@@ -1782,7 +1821,7 @@ public:
         setup(instrumentButton,"Instrument Editor",41); instrumentButton.setDescription("Alt+T"); instrumentButton.onClick=[this]{openInstrumentEditor();};
         setup(libraryInfoButton,"Library information",42);libraryInfoButton.onClick=[this]{openLibraryInfo();};
         setup(aboutButton,"About",46); aboutButton.setDescription("Alt+A"); aboutButton.onClick=[this]{openAbout();};
-        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST12: Shift+M/S defaults, free modified shortcuts, Keyboard repeats selected parameter. Reduced audio-lock contention, bounded short MIDI recovery and mixer/delay overhead; SFZ voice diagnostics and held notes recovered when an extra slot becomes ready.\n0.99.6 TEST11: four-band EQ per MIDI channel, low/high Shelf or Bell, independent Q and shelf slope, flat/bypass skips processing. EQ before compressor on dry outputs; optimized compressor detector and gain math.\n0.99.6 TEST10: after channel, bank or program changes in the parameter grid, speech includes the selected parameter and its value. Reverb level 0-1000%, default 70%, shared effect; MIDI reception remains 0-100%. Values above 100% may overload the output.\n0.99.6: shared mixer and bank/program shortcuts in Main and Parameters: Ctrl+Up/Down channel, Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan, Shift+M mute, Shift+S solo, +/- master. Both views: Ctrl+Alt+Up/Down program, Alt+Shift+Up/Down bank. In Keyboard, M/S select their parameter positions; pressing any valid position again repeats its name and value. Bank/program Tab stops, program-aware title and MIDI/SFZ resets unchanged. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
+        const auto aboutText=juce::String("LSFX\nVersion: ")+lsfxVersion+"\nRelease date: "+lsfxReleaseDate+"\nLicense: "+lsfxLicense+"\nProject: "+lsfxProjectUrl+"\nContact: "+lsfxContactEmail+"\nAccessible Multitimbral Sampler and Universal Instrument Editor.\nFluidSynth for SF2 and sfizz for SFZ. 16 MIDI channels, 64 stereo outputs, editable bank/program map and per-note SF2 mixing.\nAlt+O opens SF2, SFZ, experimental GIG, Akai TD0/IMG/AKAI, Roland OUT/IMG, LSFX link presets and self-contained LSFX Instrument Projects.\n0.99.6 TEST14: Independent LJuno resonant 12 dB high pass per MIDI channel, cutoff 0-100% (zero bypass), resonance 0-100%; works also with Native low pass.\n0.99.6 TEST13: Native / LJuno low pass 12 or 24 dB/oct per MIDI channel, absolute cutoff and resonance. Native voice filters retained; optional stereo filter precedes EQ and compressor and is bypassed by default.\n0.99.6 TEST12: Shift+M/S defaults, free modified shortcuts, Keyboard repeats selected parameter. Reduced audio-lock contention, bounded short MIDI recovery and mixer/delay overhead; SFZ voice diagnostics and held notes recovered when an extra slot becomes ready.\n0.99.6 TEST11: four-band EQ per MIDI channel, low/high Shelf or Bell, independent Q and shelf slope, flat/bypass skips processing. EQ before compressor on dry outputs; optimized compressor detector and gain math.\n0.99.6 TEST10: after channel, bank or program changes in the parameter grid, speech includes the selected parameter and its value. Reverb level 0-1000%, default 70%, shared effect; MIDI reception remains 0-100%. Values above 100% may overload the output.\n0.99.6: shared mixer and bank/program shortcuts in Main and Parameters: Ctrl+Up/Down channel, Ctrl+Shift+Up/Down channel gain, Ctrl+Left/Right CC10 pan, Shift+M mute, Shift+S solo, +/- master. Both views: Ctrl+Alt+Up/Down program, Alt+Shift+Up/Down bank. In Keyboard, M/S select their parameter positions; pressing any valid position again repeats its name and value. Bank/program Tab stops, program-aware title and MIDI/SFZ resets unchanged. Edit Shortcuts can customize these commands.\n0.99.6 TEST6: experimental Roland S-770 SYS-772 v2 HD floppy import; complete patches only, missing companion disks reported; PCM16, partial mapping and approximate TVA.\nTEST5: experimental Ensoniq Mirage raw IMG/EDM import, 8-bit PCM, paired wavesample layers, approximate tuning and envelopes. Alt+O moves focus to Program after choosing a file.\nTEST4: experimental Roland S-50/S-550 raw 12-bit OUT/IMG import, patch mapping, original sample rates and approximate envelopes. S-770 support is experimental (TEST6).\nRaw Akai aliases IMA/DSK/RAW/FLP/FDD/DISK/BIN/DD/HD. Experimental Akai S900/S950 12-bit (packed and compressed) and S1000/S3000 16-bit floppy import. GIG 1/2 PCM and compressed EWAV16, key and velocity zones, loops and stereo; other performance dimensions and synthesis settings are approximated. GIG loads into RAM.\nAlt+E opens Export: SoundFont 24 bit, SoundFont 16 bit, LSFX Instrument Project, Current program as SFZ.\nAlt+T opens the Instrument Editor: F1 project and instrument, F2 samples, F3 zone parameters, F4 modulation by destination, F5 modulation by source, F6 library and export. Import current LSFX map in F1 transfers the playback map. Ctrl+S in the editor saves embedded audio and mixed-format programs.\nF6 Export SF2 library offers 24/16 bit; Export current instrument as SFZ saves one instrument. Unsupported conversion features are reported.\nNew in 0.99.5: Ctrl+Alt+K (default) toggles Standard / Keyboard in general parameters and editor pages F3, F4 and F5. Edit Shortcuts is available by Tab; all four theme preferences and shortcut assignments are local. Edit Shortcuts is immediately before About in the main Tab order and NVDA+Up reads the current command and assignment. Listed shortcuts are defaults.\nUp/Down selects; Enter confirms; Escape cancels.";
         setup(aboutInfo,"About LSFX",1);
         aboutInfo.setMultiLine(true,true); aboutInfo.setReturnKeyStartsNewLine(false); aboutInfo.setReadOnly(true);
         aboutInfo.setScrollbarsShown(true); aboutInfo.setCaretVisible(true); aboutInfo.setPopupMenuEnabled(false);
@@ -2152,6 +2191,9 @@ private:
         rows.clear();
         rows.push_back({rowGain,"Output gain",-60,6,0.1,false," dB"});
         rows.push_back({rowRoute,"Output routing",0,stereoBuses-1,1,true,{}});
+        auto appendSynthFilterRows=[&] {
+            for(int i=0;i<lsfx::synthFilterCount;++i) {const auto& f=lsfx::synthFilterSpecs[i];rows.push_back({synthFilterRow(i),f.name,f.lo,f.hi,f.step,i==lsfx::synthFilterType,f.unit});}
+        };
         if(currentProgramReady()) {
             if(isCurrentSfz()) {
                 rows.push_back({rowInstrumentGain,"SFZ instrument gain",sfzGainMin,sfzGainMax,0.1,false," dB"});
@@ -2162,11 +2204,15 @@ private:
                         for(const auto& cc:it->second) if(cc.cc>0&&cc.cc!=32&&cc.cc<120) {hasPan=hasPan||cc.cc==10; rows.push_back({cc.cc,cc.name+" (CC"+juce::String(cc.cc)+")",0,127,1,false,{}});}
                 }
                 if(!hasPan) rows.push_back({10,"Pan (CC10)",0,127,1,false,{}});
+                appendSynthFilterRows();
             } else {
                 rows.push_back({rowChannel,"MIDI channel",1,16,1,true,{}});
                 rows.push_back({rowInterpolation,"SF2 interpolation",0,2,1,true,{}});
 
-                for(const auto& c:sf2Controls) rows.push_back({c.id,c.name,static_cast<double>(c.lo),static_cast<double>(c.hi),static_cast<double>(c.step),false,c.unit});
+                for(const auto& c:sf2Controls) {
+                    if(c.id==128&&sf2MultiOutput) appendSynthFilterRows();
+                    rows.push_back({c.id,c.name,static_cast<double>(c.lo),static_cast<double>(c.hi),static_cast<double>(c.step),false,c.unit});
+                }
             }
         }
         if(currentProgramReady()&&(isCurrentSfz()||sf2MultiOutput)) {
@@ -2187,6 +2233,7 @@ private:
         grid.setSelectedItemIndex(target,juce::dontSendNotification); updatingGrid=false; search.reset(); syncValue(); repaint();
     }
     double readRow(const GridRow& r) const {
+        if(const int i=synthFilterIndex(r.id);i>=0) return proc.synthFilterValue(selectedChannel(),i);
         if(const int i=eqIndex(r.id);i>=0) return proc.eqValue(selectedChannel(),i);
         if(const int i=compIndex(r.id);i>=0) return proc.compressorValue(selectedChannel(),i);
         if(const int i=fxIndex(r.id);i>=0) { auto& p=proc.fxParameter(i); return p.convertFrom0to1(p.getValue()); }
@@ -2203,6 +2250,10 @@ private:
     }
     juce::String formatValue(const GridRow& r,double v) const {
         if(v==unset) return "Instrument default (not read)";
+        if(const int i=synthFilterIndex(r.id);i>=0) {
+            if(i==lsfx::synthFilterType)return lsfx::synthFilterNames[juce::jlimit(0,2,juce::roundToInt(v))];
+            return juce::String(juce::roundToInt(v))+r.unit;
+        }
         if(const int i=eqIndex(r.id);i>=0) {
             if(i==lsfx::eqBypass)return v>=.5?"On":"Off";
             if(i==lsfx::eqLowType||i==lsfx::eqHighType)return v>=.5?"Bell":"Shelf";
@@ -2232,7 +2283,7 @@ private:
         if(!sf2MultiOutput&&!isSfzChannel(ch<0?selectedChannel():ch)&&v!=0) return name+" (stored; SF2 Main 1/2 only)";
         return name;
     }
-    juce::String rowName(const GridRow& r) const { return r.id==rowGain||r.id==rowRoute||compIndex(r.id)>=0||eqIndex(r.id)>=0?r.name+" channel "+juce::String(selectedChannel()+1):r.name; }
+    juce::String rowName(const GridRow& r) const { return r.id==rowGain||r.id==rowRoute||compIndex(r.id)>=0||eqIndex(r.id)>=0||synthFilterIndex(r.id)>=0?r.name+" channel "+juce::String(selectedChannel()+1):r.name; }
     juce::String rowLine(const GridRow& r) const { return rowName(r)+" "+formatValue(r,readRow(r)); }
     int defaultMidiControl(int id) const {
         if(id>=128) return 0;
@@ -2254,6 +2305,7 @@ private:
             const auto copy=*r; const int f=fxIndex(copy.id); double reset=0; bool supported=true;
             if(const int c=compIndex(copy.id);c>=0) reset=lsfx::compSpecs[c].initial;
             else if(const int e=eqIndex(copy.id);e>=0) reset=lsfx::eqSpecs[e].initial;
+            else if(const int i=synthFilterIndex(copy.id);i>=0) reset=lsfx::synthFilterSpecs[i].initial;
             else if(f>=0) reset=fxSpecs[f].initial;
             else if(copy.id>=0) { reset=defaultMidiControl(copy.id);supported=reset!=unset&&currentProgramReady(); }
             else if(copy.id==rowGain||copy.id==rowRoute||copy.id==rowInstrumentGain) reset=0;
@@ -2268,6 +2320,7 @@ private:
         auto set=[v](juce::RangedAudioParameter& p){ p.beginChangeGesture(); p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(v))); p.endChangeGesture(); };
         if(const int c=compIndex(r.id);c>=0) set(proc.compressorParameter(selectedChannel(),c));
         else if(const int e=eqIndex(r.id);e>=0) set(proc.eqParameter(selectedChannel(),e));
+        else if(const int i=synthFilterIndex(r.id);i>=0) set(proc.synthFilterParameter(selectedChannel(),i));
         else if(const int i=fxIndex(r.id);i>=0) set(proc.fxParameter(i));
         else if(r.id==rowGain) set(proc.channelGainParameter(selectedChannel()));
         else if(r.id==rowInstrumentGain) {if(currentProgramReady()) proc.setInstrumentGain(proc.current(selectedChannel()),float(v));}
